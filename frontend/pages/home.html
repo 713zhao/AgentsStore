@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Manager — Discover VS Code Agents</title>
+    <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="navbar-container">
+        <a href="/" class="logo">🤖 Agent Manager</a>
+        <ul class="nav-menu" id="navMenu">
+            <li><a href="/" class="nav-link active">Discover</a></li>
+            <li><a href="/pages/manager.html" class="nav-link" id="managerLink" style="display:none">My Agents</a></li>
+            <li><a href="#" class="nav-link" id="authNavBtn">Sign In</a></li>
+        </ul>
+        <button class="hamburger" id="hamburger" aria-label="Toggle menu">
+            <span></span><span></span><span></span>
+        </button>
+    </div>
+</nav>
+
+<main class="container">
+
+    <!-- Hero + Search -->
+    <section class="hero">
+        <h1>Discover VS Code Agents</h1>
+        <p>Search and install community-built AI agents for your workflow</p>
+        <div class="search-box" role="search">
+            <label for="searchInput" class="sr-only">Search agents</label>
+            <input type="search" id="searchInput" placeholder="Search agents…" autocomplete="off" aria-label="Search agents">
+            <button id="searchBtn" type="button">Search</button>
+        </div>
+    </section>
+
+    <!-- Filters -->
+    <div class="filters" role="group" aria-label="Filter agents">
+        <label for="categoryFilter" class="sr-only">Category</label>
+        <select id="categoryFilter" aria-label="Filter by category">
+            <option value="">All Categories</option>
+            <option value="productivity">Productivity</option>
+            <option value="debugging">Debugging</option>
+            <option value="testing">Testing</option>
+            <option value="formatting">Formatting</option>
+            <option value="documentation">Documentation</option>
+        </select>
+
+        <label for="sortFilter" class="sr-only">Sort by</label>
+        <select id="sortFilter" aria-label="Sort agents">
+            <option value="newest">Most Recent</option>
+            <option value="popular">Most Popular</option>
+            <option value="name">Name A–Z</option>
+        </select>
+    </div>
+
+    <!-- Agent Grid -->
+    <div class="agents-grid" id="agentsGrid" aria-live="polite" aria-label="Agent list"></div>
+
+    <!-- Loading -->
+    <div class="loading" id="loadingSpinner" style="display:none" role="status" aria-live="polite">
+        <div class="spinner"></div>
+        <p>Loading agents…</p>
+    </div>
+
+    <!-- Empty state -->
+    <div class="empty-state" id="emptyState" style="display:none">
+        <p>No agents found. Try a different search term.</p>
+    </div>
+
+    <!-- Pagination -->
+    <nav class="pagination" id="paginationControls" aria-label="Pagination" style="display:none"></nav>
+
+</main>
+
+<footer class="footer">
+    <div class="footer-container">
+        <p>&copy; 2026 Agent Manager</p>
+        <ul class="footer-links">
+            <li><a href="/pages/privacy.html">Privacy</a></li>
+            <li><a href="/pages/terms.html">Terms</a></li>
+        </ul>
+    </div>
+</footer>
+
+<script src="../js/auth.js"></script>
+<script src="../js/search.js"></script>
+<script src="../js/filters.js"></script>
+<script src="../js/agent-cards.js"></script>
+<script src="../js/pagination.js"></script>
+<script src="../js/app.js"></script>
+</body>
+</html>

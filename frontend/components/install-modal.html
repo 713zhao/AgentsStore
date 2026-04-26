@@ -1,0 +1,37 @@
+<!-- Install Modal: scope selection for agent installation -->
+<div id="installModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="installModalTitle" style="display:none">
+    <div class="modal-overlay" id="installModalOverlay"></div>
+    <div class="modal-dialog">
+        <div class="modal-header">
+            <h2 id="installModalTitle">Install Agent</h2>
+            <button class="modal-close" id="installModalClose" aria-label="Close">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p id="installAgentName" class="install-agent-name"></p>
+            <p class="install-scope-label">Choose installation scope:</p>
+            <div class="install-scope-options">
+                <label class="scope-option">
+                    <input type="radio" name="installScope" value="global" checked>
+                    <span class="scope-name">Global</span>
+                    <span class="scope-desc">Available in all VS Code projects</span>
+                </label>
+                <label class="scope-option">
+                    <input type="radio" name="installScope" value="project">
+                    <span class="scope-name">Project</span>
+                    <span class="scope-desc">Available only in the current workspace</span>
+                </label>
+            </div>
+        </div>
+        <div id="installProgress" class="install-progress" style="display:none">
+            <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                <div class="progress-fill" id="installProgressFill" style="width:0%"></div>
+            </div>
+            <p id="installProgressMsg" class="progress-msg">Preparing installation...</p>
+        </div>
+        <div id="installResult" class="install-result" style="display:none"></div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" id="installModalCancel">Cancel</button>
+            <button class="btn btn-primary" id="installModalSubmit">Install</button>
+        </div>
+    </div>
+</div>

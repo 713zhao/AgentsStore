@@ -1,0 +1,175 @@
+"""
+Authentication API endpoints (T028-T031)
+POST /api/auth/register   - Create new user account
+POST /api/auth/login      - Authenticate and return JWT
+POST /api/auth/logout     - Invalidate session
+POST /api/auth/refresh    - Refresh access token
+"""
+import uuid
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from datetime import datetime, timezone
+
+from ...database import get_db
+from ...models import User, Session as UserSession
+from ...schemas import (
+    UserRegisterRequest,
+    UserLoginRequest,
+    TokenResponse,
+    UserResponse,
+    LogoutRequest,
+)
+from ...security.password import hash_password, verify_password
+from ...services.session_service import SessionService
+from ...logging_config import logger
+
+router = APIRouter()
+
+
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_db)):
+    """
+    Register a new user account.
+    
+    - Validates email uniqueness
+    - Hashes password with bcrypt (12 rounds)
+    - Creates a session and returns JWT token
+    """
+    # Check email is not already taken
+    result = await db.execute(select(User).where(User.email == request.email))
+    if result.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists",
+        )
+
+    # Create user
+    user = User(
+        email=request.email,
+        password_hash=hash_password(request.password),
+        username=request.username,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+
+    # Create session
+    session_svc = SessionService(db)
+    token, expires_at = await session_svc.create_session(user.id)
+
+    logger.info("User registered", user_id=str(user.id), email=user.email)
+
+    expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
+    """
+    Authenticate user and return a JWT access token.
+    
+    - Validates credentials
+    - Updates last_login timestamp
+    - Creates new session
+    """
+    result = await db.execute(select(User).where(User.email == request.email))
+    user = result.scalar_one_or_none()
+
+    # Use constant-time comparison to prevent timing attacks
+    if not user or not verify_password(request.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account is disabled",
+        )
+
+    # Update last_login
+    user.last_login = datetime.now(timezone.utc)
+    await db.commit()
+
+    # Create session
+    session_svc = SessionService(db)
+    token, expires_at = await session_svc.create_session(user.id)
+
+    logger.info("User logged in", user_id=str(user.id))
+
+    expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout(request: LogoutRequest, db: AsyncSession = Depends(get_db)):
+    """
+    Invalidate the user's current session.
+    
+    Revokes the token so it cannot be used even if not yet expired.
+    """
+    session_svc = SessionService(db)
+    revoked = await session_svc.revoke_session(request.token)
+
+    if not revoked:
+        # Token not found — may already be revoked or never existed; return 204 anyway
+        pass
+
+    logger.info("Session logout")
+    return None
+
+
+@router.post("/refresh", response_model=TokenResponse)
+async def refresh_token(request: Request, db: AsyncSession = Depends(get_db)):
+    """
+    Refresh the access token using the current valid token.
+    
+    Revokes old token and issues a new one.
+    """
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid Authorization header",
+        )
+
+    token = auth_header.removeprefix("Bearer ").strip()
+    session_svc = SessionService(db)
+
+    # Validate existing session
+    session = await session_svc.validate_session(token)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired or invalid",
+        )
+
+    # Revoke old session and create new one
+    await session_svc.revoke_session(token)
+    new_token, expires_at = await session_svc.create_session(session.user_id)
+
+    logger.info("Token refreshed", user_id=str(session.user_id))
+
+    expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
+    return TokenResponse(token=new_token, expires_in=expires_in, user_id=session.user_id)
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)):
+    """
+    Get the currently authenticated user's profile.
+    Requires a valid JWT in the Authorization header.
+    """
+    user_id = getattr(request.state, "user_id", None)
+    if not user_id:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+
+    result = await db.execute(select(User).where(User.id == uuid.UUID(user_id)))
+    user = result.scalar_one_or_none()
+
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+    return user

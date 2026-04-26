@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Agents — Agent Manager</title>
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .manager-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 1.5rem;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+        }
+        .btn-primary {
+            background: var(--accent, #0078d4);
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            padding: 0.5rem 1.25rem;
+            font-size: 0.95rem;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .btn-primary:hover { background: var(--accent-hover, #005fa3); }
+        .btn-danger {
+            background: #c0392b;
+            color: #fff;
+            border: none;
+            border-radius: 6px;
+            padding: 0.4rem 0.9rem;
+            font-size: 0.85rem;
+            cursor: pointer;
+        }
+        .btn-secondary {
+            background: transparent;
+            border: 1px solid var(--border, #ccc);
+            border-radius: 6px;
+            padding: 0.4rem 0.9rem;
+            font-size: 0.85rem;
+            cursor: pointer;
+        }
+        .agent-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.95rem;
+        }
+        .agent-table th {
+            text-align: left;
+            padding: 0.6rem 0.8rem;
+            border-bottom: 2px solid var(--border, #ddd);
+            font-weight: 600;
+        }
+        .agent-table td {
+            padding: 0.6rem 0.8rem;
+            border-bottom: 1px solid var(--border, #eee);
+            vertical-align: middle;
+        }
+        .badge {
+            display: inline-block;
+            padding: 0.2rem 0.6rem;
+            border-radius: 12px;
+            font-size: 0.78rem;
+            font-weight: 600;
+        }
+        .badge-active   { background: #d4edda; color: #155724; }
+        .badge-inactive { background: #f8d7da; color: #721c24; }
+        .action-group { display: flex; gap: 0.5rem; }
+        #uploadPanel { display: none; margin-bottom: 1.5rem; }
+        #notify { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999; min-width: 240px; }
+        .notification {
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            margin-top: 0.5rem;
+            font-size: 0.9rem;
+        }
+        .notification-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .notification-error   { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+        #authRequired { display: none; text-align: center; padding: 3rem; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="navbar-container">
+        <a href="/" class="logo">🤖 Agent Manager</a>
+        <ul class="nav-menu" id="navMenu">
+            <li><a href="/" class="nav-link">Discover</a></li>
+            <li><a href="/pages/manager.html" class="nav-link active">My Agents</a></li>
+            <li><a href="#" class="nav-link" id="authNavBtn">Sign In</a></li>
+        </ul>
+        <button class="hamburger" id="hamburger" aria-label="Toggle menu">
+            <span></span><span></span><span></span>
+        </button>
+    </div>
+</nav>
+
+<main class="container">
+
+    <!-- Auth gate -->
+    <section id="authRequired">
+        <h2>Sign in to manage your agents</h2>
+        <p>You need an account to upload and manage agents.</p>
+        <a href="/pages/login.html" class="btn-primary" style="display:inline-block;margin-top:1rem;text-decoration:none;">Sign In</a>
+    </section>
+
+    <!-- Manager view (shown when authenticated) -->
+    <section id="managerView">
+        <div class="manager-header">
+            <h1 style="margin:0">My Agents</h1>
+            <button class="btn-primary" id="uploadToggleBtn">+ Upload Agent</button>
+        </div>
+
+        <!-- Inline upload form panel -->
+        <div id="uploadPanel">
+            <!-- Loaded from upload-form.html component -->
+        </div>
+
+        <!-- My agents table -->
+        <div id="tableWrapper">
+            <table class="agent-table" id="agentTable" aria-label="My agents">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Category</th>
+                        <th>Version</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="agentTableBody">
+                    <tr id="emptyRow">
+                        <td colspan="5" style="text-align:center;color:#888;padding:2rem;">
+                            No agents yet. Click <strong>Upload Agent</strong> to add one.
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+</main>
+
+<!-- Edit dialog (loaded dynamically) -->
+<div id="editDialogContainer"></div>
+
+<!-- Notifications -->
+<div id="notify" aria-live="polite"></div>
+
+<script src="../js/auth.js"></script>
+<script src="../js/agent-list.js"></script>
+<script src="../js/upload.js"></script>
+</body>
+</html>

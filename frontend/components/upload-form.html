@@ -1,0 +1,102 @@
+<!--
+  Upload form component (T075).
+  Included inline inside manager.html#uploadPanel via fetch().
+-->
+<div class="upload-form-wrapper" style="background:#f9f9f9;border:1px solid #ddd;border-radius:8px;padding:1.5rem;margin-bottom:1rem;">
+    <h2 style="margin-top:0;font-size:1.1rem;">Upload New Agent</h2>
+
+    <form id="uploadForm" novalidate>
+        <div class="form-group" style="margin-bottom:1rem;">
+            <label for="agentName" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                Agent Name <span style="color:#c0392b">*</span>
+            </label>
+            <input
+                type="text"
+                id="agentName"
+                name="name"
+                required
+                minlength="1"
+                maxlength="255"
+                placeholder="e.g. JWT Auth Agent"
+                style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+                aria-required="true"
+            >
+            <p id="agentNameError" role="alert" style="color:#c0392b;font-size:0.82rem;margin:0.25rem 0 0;display:none;"></p>
+        </div>
+
+        <div class="form-group" style="margin-bottom:1rem;">
+            <label for="agentCategory" style="display:block;font-weight:600;margin-bottom:0.3rem;">Category</label>
+            <select
+                id="agentCategory"
+                name="category"
+                style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+            >
+                <option value="">— Select category —</option>
+                <option value="productivity">Productivity</option>
+                <option value="debugging">Debugging</option>
+                <option value="testing">Testing</option>
+                <option value="formatting">Formatting</option>
+                <option value="documentation">Documentation</option>
+                <option value="security">Security</option>
+                <option value="ai">AI</option>
+                <option value="other">Other</option>
+            </select>
+        </div>
+
+        <div class="form-group" style="margin-bottom:1rem;">
+            <label for="agentFile" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                Agent File <span style="color:#c0392b">*</span>
+                <span style="font-weight:400;font-size:0.83rem;color:#555;">(agent.md — max 5 MB)</span>
+            </label>
+            <input
+                type="file"
+                id="agentFile"
+                name="agent_file"
+                accept=".md,.txt,.zip"
+                required
+                aria-required="true"
+                style="display:block;font-size:0.9rem;"
+            >
+            <p id="agentFileError" role="alert" style="color:#c0392b;font-size:0.82rem;margin:0.25rem 0 0;display:none;"></p>
+        </div>
+
+        <div class="form-group" style="margin-bottom:1rem;">
+            <label for="skillsFile" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                Skills File
+                <span style="font-weight:400;font-size:0.83rem;color:#555;">(optional, skills.md — max 5 MB)</span>
+            </label>
+            <input
+                type="file"
+                id="skillsFile"
+                name="skills_file"
+                accept=".md,.txt"
+                style="display:block;font-size:0.9rem;"
+            >
+        </div>
+
+        <div class="form-group" style="margin-bottom:1rem;">
+            <label for="agentRepoUrl" style="display:block;font-weight:600;margin-bottom:0.3rem;">Repository URL <span style="font-weight:400;font-size:0.83rem;color:#555;">(optional)</span></label>
+            <input
+                type="url"
+                id="agentRepoUrl"
+                name="repository_url"
+                placeholder="https://github.com/…"
+                maxlength="500"
+                style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+            >
+        </div>
+
+        <!-- Progress bar -->
+        <div id="uploadProgress" style="display:none;margin-bottom:1rem;">
+            <p style="font-size:0.89rem;margin-bottom:0.3rem;">Uploading and analysing with AI…</p>
+            <div style="background:#e0e0e0;border-radius:4px;height:8px;overflow:hidden;">
+                <div id="uploadProgressBar" style="background:var(--accent,#0078d4);height:100%;width:0%;transition:width 0.4s;"></div>
+            </div>
+        </div>
+
+        <div style="display:flex;gap:0.75rem;flex-wrap:wrap;">
+            <button type="submit" class="btn-primary" id="uploadSubmitBtn">Upload &amp; Analyse</button>
+            <button type="button" class="btn-secondary" id="uploadCancelBtn">Cancel</button>
+        </div>
+    </form>
+</div>

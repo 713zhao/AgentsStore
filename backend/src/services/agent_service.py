@@ -1,0 +1,321 @@
+"""
+Agent service: search, filter, sort, and paginate agents (T041)
+Create / update / delete / publish agents (T071)
+"""
+import json
+import re
+import uuid
+from typing import List, Optional
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select, func, or_, and_
+from sqlalchemy.orm import selectinload
+
+from ..models import Agent, AgentVersion, User, UserAgentInteraction, AgentComment
+
+
+class AgentService:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+
+    async def list_agents(
+        self,
+        search: Optional[str] = None,
+        category: Optional[str] = None,
+        author: Optional[str] = None,
+        installed_by_user_id: Optional["uuid.UUID"] = None,
+        sort: str = "newest",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict:
+        """
+        Return a paginated, filtered, sorted list of active agents.
+
+        Filters:
+          search              – keyword match on name/description
+          category            – exact category match
+          author              – filter by author username
+          installed_by_user_id – only agents installed by this user
+
+        sort options: 'newest', 'popular' (like_count desc), 'name'
+        """
+        limit = min(limit, 100)
+        offset = (page - 1) * limit
+
+        query = (
+            select(Agent)
+            .join(User, Agent.author_id == User.id)
+            .where(Agent.is_active == True)  # noqa: E712
+        )
+
+        if search:
+            term = f"%{search.lower()}%"
+            query = query.where(
+                or_(
+                    func.lower(Agent.name).like(term),
+                    func.lower(Agent.description).like(term),
+                )
+            )
+
+        if category:
+            query = query.where(func.lower(Agent.category) == category.lower())
+
+        if author:
+            query = query.where(func.lower(User.username) == author.lower())
+
+        if installed_by_user_id is not None:
+            installed_subq = (
+                select(UserAgentInteraction.agent_id)
+                .where(
+                    UserAgentInteraction.user_id == installed_by_user_id,
+                    UserAgentInteraction.installed_at.is_not(None),
+                )
+                .scalar_subquery()
+            )
+            query = query.where(Agent.id.in_(installed_subq))
+
+        if sort == "popular":
+            query = query.order_by(Agent.like_count.desc())
+        elif sort == "name":
+            query = query.order_by(Agent.name.asc())
+        else:  # newest
+            query = query.order_by(Agent.created_at.desc())
+
+        # Total count (same filters, no pagination)
+        count_q = select(func.count()).select_from(query.subquery())
+        total_result = await self.db.execute(count_q)
+        total = total_result.scalar_one()
+
+        # Fetch page
+        paged = query.options(selectinload(Agent.author)).offset(offset).limit(limit)
+        result = await self.db.execute(paged)
+        agents = result.scalars().all()
+
+        # Inject comment counts in one batch query
+        if agents:
+            agent_ids = [a.id for a in agents]
+            cnt_result = await self.db.execute(
+                select(AgentComment.agent_id, func.count(AgentComment.id).label("cnt"))
+                .where(AgentComment.agent_id.in_(agent_ids))
+                .group_by(AgentComment.agent_id)
+            )
+            counts = {row.agent_id: row.cnt for row in cnt_result}
+            for a in agents:
+                a.comment_count = counts.get(a.id, 0)
+
+        return {
+            "agents": agents,
+            "total": total,
+            "page": page,
+            "limit": limit,
+        }
+
+    async def get_agent_by_id(self, agent_id: uuid.UUID) -> Optional[Agent]:
+        """Fetch a single agent with its versions and author loaded."""
+        result = await self.db.execute(
+            select(Agent)
+            .where(Agent.id == agent_id, Agent.is_active == True)  # noqa: E712
+            .options(
+                selectinload(Agent.versions),
+                selectinload(Agent.author),
+            )
+        )
+        agent = result.scalar_one_or_none()
+        if agent:
+            cnt_result = await self.db.execute(
+                select(func.count(AgentComment.id)).where(AgentComment.agent_id == agent_id)
+            )
+            agent.comment_count = cnt_result.scalar_one() or 0
+        return agent
+
+    async def get_agent_by_slug(self, slug: str) -> Optional[Agent]:
+        """Fetch agent by its URL slug."""
+        result = await self.db.execute(
+            select(Agent)
+            .where(Agent.slug == slug, Agent.is_active == True)  # noqa: E712
+            .options(selectinload(Agent.versions), selectinload(Agent.author))
+        )
+        return result.scalar_one_or_none()
+
+    async def create_agent(
+        self,
+        author_id: uuid.UUID,
+        name: str,
+        description: str = "",
+        manual: str = "",
+        category: Optional[str] = None,
+        repository_url: Optional[str] = None,
+        license: str = "MIT",
+        contributors: Optional[List[str]] = None,
+        agent_file_path: Optional[str] = None,
+        skills_file_path: Optional[str] = None,
+    ) -> Agent:
+        """Create a new Agent + initial v1.0.0 AgentVersion."""
+        slug = _make_slug(name)
+        slug = await self._unique_slug(slug)
+
+        agent = Agent(
+            id=uuid.uuid4(),
+            name=name,
+            slug=slug,
+            description=description,
+            manual=manual,
+            author_id=author_id,
+            category=category,
+            repository_url=repository_url,
+            license=license,
+            contributors=json.dumps(contributors) if contributors else None,
+            is_active=True,
+        )
+        self.db.add(agent)
+        await self.db.flush()  # populate agent.id
+
+        version = AgentVersion(
+            id=uuid.uuid4(),
+            agent_id=agent.id,
+            version_number="1.0.0",
+            agent_file_path=agent_file_path,
+            skills_file_path=skills_file_path,
+            description=description,
+            manual=manual,
+            is_active=True,
+        )
+        self.db.add(version)
+        await self.db.commit()
+        await self.db.refresh(agent)
+        return agent
+
+    async def update_agent(
+        self,
+        agent_id: uuid.UUID,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        manual: Optional[str] = None,
+        category: Optional[str] = None,
+        repository_url: Optional[str] = None,
+        agent_file_path: Optional[str] = None,
+        skills_file_path: Optional[str] = None,
+    ) -> Optional[Agent]:
+        """
+        Update agent metadata fields.
+        If new file paths are provided, create a new AgentVersion.
+        Returns the updated Agent or None if not found.
+        """
+        agent = await self.get_agent_by_id(agent_id)
+        if not agent:
+            return None
+
+        if name is not None:
+            agent.name = name
+        if description is not None:
+            agent.description = description
+        if manual is not None:
+            agent.manual = manual
+        if category is not None:
+            agent.category = category
+        if repository_url is not None:
+            agent.repository_url = repository_url
+
+        if agent_file_path is not None:
+            new_version_number = await self._next_version(agent_id)
+            new_version = AgentVersion(
+                id=uuid.uuid4(),
+                agent_id=agent_id,
+                version_number=new_version_number,
+                agent_file_path=agent_file_path,
+                skills_file_path=skills_file_path,
+                description=agent.description,
+                manual=agent.manual,
+                is_active=True,
+            )
+            self.db.add(new_version)
+
+        await self.db.commit()
+        await self.db.refresh(agent)
+        return agent
+
+    async def delete_agent(self, agent_id: uuid.UUID) -> bool:
+        """Soft-delete an agent by setting is_active=False. Returns True if found."""
+        agent = await self.get_agent_by_id(agent_id)
+        if not agent:
+            return False
+        agent.is_active = False
+        await self.db.commit()
+        return True
+
+    async def _unique_slug(self, base_slug: str) -> str:
+        """Append a counter suffix until the slug is unique in the DB."""
+        slug = base_slug
+        counter = 1
+        while True:
+            existing = await self.db.execute(
+                select(Agent).where(Agent.slug == slug)
+            )
+            if not existing.scalar_one_or_none():
+                return slug
+            slug = f"{base_slug}-{counter}"
+            counter += 1
+
+    async def _next_version(self, agent_id: uuid.UUID) -> str:
+        """Return the next semver patch string for an agent's versions."""
+        result = await self.db.execute(
+            select(AgentVersion.version_number)
+            .where(AgentVersion.agent_id == agent_id)
+            .order_by(AgentVersion.created_at.desc())
+            .limit(1)
+        )
+        latest = result.scalar_one_or_none()
+        if not latest:
+            return "1.0.0"
+        try:
+            parts = [int(x) for x in latest.split(".")]
+            parts[-1] += 1
+            return ".".join(str(p) for p in parts)
+        except (ValueError, AttributeError):
+            return "1.0.0"
+
+
+def _keyword_matches(text: Optional[str], term: str) -> bool:
+    """Pure-Python keyword check used in unit tests (no DB needed)."""
+    if not text:
+        return False
+    return term.lower() in text.lower()
+
+
+def _get_attr(obj, name: str, default: str = "") -> str:
+    """Get attribute from an object or dict (supports both SimpleNamespace and dicts)."""
+    if isinstance(obj, dict):
+        return obj.get(name, default) or default
+    return getattr(obj, name, default) or default
+
+
+def search_agents_in_memory(agents: list, search: str) -> list:
+    """Filter a plain list of dicts/objects by keyword (used in unit tests)."""
+    if not search:
+        return agents
+    return [
+        a for a in agents
+        if _keyword_matches(_get_attr(a, "name"), search)
+        or _keyword_matches(_get_attr(a, "description"), search)
+    ]
+
+
+def filter_agents_in_memory(
+    agents: list,
+    category: Optional[str] = None,
+    author: Optional[str] = None,
+) -> list:
+    """Filter a plain list by category and/or author username (used in unit tests)."""
+    result = agents
+    if category:
+        result = [a for a in result if _get_attr(a, "category").lower() == category.lower()]
+    if author:
+        result = [a for a in result if _get_attr(a, "author_username").lower() == author.lower()]
+    return result
+
+
+def _make_slug(name: str) -> str:
+    """Convert an agent name to a URL-safe slug."""
+    slug = name.lower()
+    slug = re.sub(r"[^a-z0-9\s\-]", "", slug)
+    slug = re.sub(r"\s+", "-", slug).strip("-")
+    return slug or "agent"

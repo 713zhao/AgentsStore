@@ -1,0 +1,162 @@
+"""
+SQLAlchemy ORM Models for VS Code Agent Manager
+"""
+import uuid
+from datetime import datetime, timezone
+from sqlalchemy import (
+    Column, String, Boolean, Integer, Text, DateTime,
+    ForeignKey, UniqueConstraint
+)
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship
+from ..database import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    password_hash = Column(String(255), nullable=False)
+    username = Column(String(100))
+    is_maintainer = Column(Boolean, default=False)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    last_login = Column(DateTime(timezone=True), nullable=True)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    # Relationships
+    agents = relationship("Agent", back_populates="author", cascade="all, delete-orphan")
+    sessions = relationship("Session", back_populates="user", cascade="all, delete-orphan")
+    interactions = relationship("UserAgentInteraction", back_populates="user", cascade="all, delete-orphan")
+    installations = relationship("InstallationHistory", back_populates="user", cascade="all, delete-orphan")
+    comments = relationship("AgentComment", back_populates="author", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"<User {self.email}>"
+
+
+class Agent(Base):
+    __tablename__ = "agents"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(255), unique=True, nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    manual = Column(Text, nullable=True)
+    author_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    category = Column(String(100), index=True)
+    repository_url = Column(String(500))
+    license = Column(String(100), default="MIT")
+    contributors = Column(Text, nullable=True)  # JSON array stored as text
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    is_active = Column(Boolean, default=True)
+    like_count = Column(Integer, default=0)
+
+    # Relationships
+    author = relationship("User", back_populates="agents")
+    versions = relationship("AgentVersion", back_populates="agent", cascade="all, delete-orphan")
+    interactions = relationship("UserAgentInteraction", back_populates="agent", cascade="all, delete-orphan")
+    installations = relationship("InstallationHistory", back_populates="agent", cascade="all, delete-orphan")
+    comments = relationship("AgentComment", back_populates="agent", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"<Agent {self.name}>"
+
+
+class AgentVersion(Base):
+    __tablename__ = "agent_versions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_id = Column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_number = Column(String(20), nullable=False)
+    agent_file_path = Column(String(500))
+    skills_file_path = Column(String(500))
+    tools_file_path = Column(String(500))
+    description = Column(Text)
+    manual = Column(Text)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    is_active = Column(Boolean, default=True)
+
+    # Constraints
+    __table_args__ = (UniqueConstraint("agent_id", "version_number", name="uq_agent_version"),)
+
+    # Relationships
+    agent = relationship("Agent", back_populates="versions")
+
+    def __repr__(self):
+        return f"<AgentVersion {self.agent_id}:{self.version_number}>"
+
+
+class UserAgentInteraction(Base):
+    __tablename__ = "user_agent_interactions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    agent_id = Column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+    is_favorite = Column(Boolean, default=False)
+    installation_scope = Column(String(50))
+    installed_at = Column(DateTime(timezone=True), nullable=True)
+
+    # Constraints
+    __table_args__ = (UniqueConstraint("user_id", "agent_id", name="uq_user_agent"),)
+
+    # Relationships
+    user = relationship("User", back_populates="interactions")
+    agent = relationship("Agent", back_populates="interactions")
+
+
+class InstallationHistory(Base):
+    __tablename__ = "installation_history"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    agent_id = Column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+    version_number = Column(String(20))
+    scope = Column(String(50))
+    status = Column(String(50), default="pending", index=True)
+    error_message = Column(Text)
+    installed_at = Column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="installations")
+    agent = relationship("Agent", back_populates="installations")
+
+
+class AgentComment(Base):
+    __tablename__ = "agent_comments"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    agent_id = Column(UUID(as_uuid=True), ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    agent = relationship("Agent", back_populates="comments")
+    author = relationship("User", back_populates="comments")
+
+    def __repr__(self):
+        return f"<AgentComment {self.id} agent={self.agent_id}>"
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(500), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    is_revoked = Column(Boolean, default=False)
+
+    # Relationships
+    user = relationship("User", back_populates="sessions")
+
+    def __repr__(self):
+        return f"<Session {self.id} user={self.user_id}>"

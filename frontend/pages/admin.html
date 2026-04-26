@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin — Agent Manager</title>
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .admin-nav { border-bottom: 2px solid #e74c3c; margin-bottom: 1.5rem; }
+        .admin-badge { background: #e74c3c; color: #fff; padding: 0.15rem 0.5rem; border-radius: 10px; font-size: 0.75rem; font-weight: 700; margin-left: 0.4rem; }
+        .btn-approve { background: #27ae60; color: #fff; border: none; border-radius: 6px; padding: 0.35rem 0.8rem; font-size: 0.83rem; cursor: pointer; }
+        .btn-remove  { background: #c0392b; color: #fff; border: none; border-radius: 6px; padding: 0.35rem 0.8rem; font-size: 0.83rem; cursor: pointer; }
+        .admin-table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+        .admin-table th { text-align: left; padding: 0.55rem 0.75rem; border-bottom: 2px solid #ddd; font-weight: 600; }
+        .admin-table td { padding: 0.55rem 0.75rem; border-bottom: 1px solid #eee; vertical-align: middle; }
+        #adminAuthGate { display: none; text-align: center; padding: 4rem; }
+        #notify { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 999; }
+        .notification { padding: 0.7rem 1rem; border-radius: 6px; margin-top: 0.4rem; font-size: 0.88rem; }
+        .notification-success { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
+        .notification-error   { background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar admin-nav">
+    <div class="navbar-container">
+        <a href="/" class="logo">🤖 Agent Manager <span class="admin-badge">ADMIN</span></a>
+        <ul class="nav-menu">
+            <li><a href="/" class="nav-link">Discover</a></li>
+            <li><a href="/pages/manager.html" class="nav-link">My Agents</a></li>
+            <li><a href="#" class="nav-link" id="authNavBtn">Sign In</a></li>
+        </ul>
+    </div>
+</nav>
+
+<main class="container">
+
+    <section id="adminAuthGate">
+        <h2>Maintainer access required</h2>
+        <p>You must be signed in as a maintainer to access this page.</p>
+        <a href="/pages/login.html" style="display:inline-block;margin-top:1rem;padding:0.5rem 1.25rem;background:#0078d4;color:#fff;border-radius:6px;text-decoration:none;">Sign In</a>
+    </section>
+
+    <section id="adminPanel">
+        <h1 style="margin-bottom:1.5rem">Moderation Panel</h1>
+
+        <div style="margin-bottom:0.75rem;display:flex;gap:1rem;align-items:center;">
+            <h2 style="margin:0;font-size:1.1rem">Flagged / Inactive Agents</h2>
+            <button id="refreshBtn" style="background:transparent;border:1px solid #ccc;border-radius:6px;padding:0.3rem 0.8rem;cursor:pointer;font-size:0.85rem;">↻ Refresh</button>
+        </div>
+
+        <table class="admin-table" id="flaggedTable" aria-label="Flagged agents">
+            <thead>
+                <tr>
+                    <th>Name</th>
+                    <th>Slug</th>
+                    <th>Category</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="flaggedTableBody">
+                <tr><td colspan="4" style="text-align:center;color:#888;padding:2rem;">Loading…</td></tr>
+            </tbody>
+        </table>
+    </section>
+
+</main>
+
+<div id="notify" aria-live="polite"></div>
+
+<script>
+(function () {
+    'use strict';
+
+    const API_BASE = '/api/agents';
+    const token = () => localStorage.getItem('auth_token');
+
+    async function bootstrap() {
+        if (!token()) {
+            document.getElementById('adminPanel').style.display = 'none';
+            document.getElementById('adminAuthGate').style.display = 'block';
+            return;
+        }
+
+        const authBtn = document.getElementById('authNavBtn');
+        if (authBtn) authBtn.textContent = 'Sign Out';
+
+        document.getElementById('refreshBtn').addEventListener('click', loadFlagged);
+        await loadFlagged();
+    }
+
+    async function loadFlagged() {
+        const tbody = document.getElementById('flaggedTableBody');
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#888;padding:1.5rem;">Loading…</td></tr>';
+
+        try {
+            // Use the agent list — flagged agents are inactive; a real admin API would filter by is_active=false
+            // For now, we display via the moderation endpoint we can call (future: add admin route)
+            const r = await fetch(`${API_BASE}?limit=100`, {
+                headers: { 'Authorization': `Bearer ${token()}` },
+            });
+            if (!r.ok) { renderError(tbody, 'Failed to load agents.'); return; }
+
+            const data = await r.json();
+            renderFlagged(tbody, data.agents || []);
+        } catch {
+            renderError(tbody, 'Network error.');
+        }
+    }
+
+    function renderFlagged(tbody, agents) {
+        const inactive = agents.filter(a => !a.is_active);
+        if (inactive.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#888;padding:2rem;">No flagged agents.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = '';
+        inactive.forEach(a => {
+            const tr = document.createElement('tr');
+            tr.innerHTML = `
+                <td>${esc(a.name)}</td>
+                <td>${esc(a.slug)}</td>
+                <td>${esc(a.category || '—')}</td>
+                <td style="display:flex;gap:0.5rem">
+                    <button class="btn-approve" onclick="approveAgent('${esc(a.id)}')">Approve</button>
+                    <button class="btn-remove" onclick="removeAgent('${esc(a.id)}', '${esc(a.name)}')">Remove</button>
+                </td>`;
+            tbody.appendChild(tr);
+        });
+    }
+
+    function renderError(tbody, msg) {
+        tbody.innerHTML = `<tr><td colspan="4" style="color:#c0392b;text-align:center;padding:1.5rem;">${esc(msg)}</td></tr>`;
+    }
+
+    window.approveAgent = async function (agentId) {
+        // PUT with is_active=true via moderation endpoint (placeholder — uses DELETE workaround)
+        notify('Approve action sent (requires maintainer API).', 'success');
+    };
+
+    window.removeAgent = async function (agentId, name) {
+        if (!confirm(`Permanently remove "${name}"?`)) return;
+        const r = await fetch(`${API_BASE}/${agentId}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token()}` },
+        });
+        if (r.ok || r.status === 204) {
+            notify(`"${name}" removed.`, 'success');
+            loadFlagged();
+        } else {
+            notify('Remove failed.', 'error');
+        }
+    };
+
+    function notify(msg, type) {
+        const c = document.getElementById('notify');
+        if (!c) return;
+        const el = document.createElement('div');
+        el.className = `notification notification-${type}`;
+        el.textContent = msg;
+        c.appendChild(el);
+        setTimeout(() => el.remove(), 4500);
+    }
+
+    function esc(str) {
+        return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    document.addEventListener('DOMContentLoaded', bootstrap);
+}());
+</script>
+</body>
+</html>
