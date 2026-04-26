@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Manager — Agent Details</title>
+    <link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="navbar-container">
+        <a href="/" class="logo">🤖 Agent Manager</a>
+        <ul class="nav-menu" id="navMenu">
+            <li><a href="/" class="nav-link">Discover</a></li>
+            <li><a href="/pages/manager.html" class="nav-link" id="managerLink" style="display:none">My Agents</a></li>
+            <li><a href="#" class="nav-link" id="authNavBtn">Sign In</a></li>
+        </ul>
+    </div>
+</nav>
+
+<main class="container" id="agentDetailContainer">
+
+    <!-- Back navigation -->
+    <a href="/" id="backLink" class="btn btn-secondary back-btn">← Back to Discover</a>
+
+    <!-- Loading -->
+    <div class="loading" id="loadingDetail" role="status">
+        <div class="spinner"></div>
+        <p>Loading agent…</p>
+    </div>
+
+    <!-- Agent Detail (hidden until loaded) -->
+    <article id="agentDetail" style="display:none">
+
+        <!-- Header -->
+        <header class="agent-detail-header">
+            <div class="agent-detail-meta">
+                <h1 id="detailName"></h1>
+                <span class="category badge" id="detailCategory"></span>
+            </div>
+            <div class="agent-detail-stats">
+                <span id="detailLikes"></span>
+                <span id="detailDownloads"></span>
+            </div>
+        </header>
+
+        <!-- Author -->
+        <section class="agent-author" aria-label="Author info">
+            <p>By <strong id="detailAuthor"></strong></p>
+            <a id="detailRepoLink" href="#" target="_blank" rel="noopener noreferrer">View Repository ↗</a>
+        </section>
+
+        <!-- Actions -->
+        <div class="agent-actions">
+            <button id="installBtn" class="btn btn-primary">Install</button>
+            <button id="likeBtn" class="btn btn-secondary">♡ Like</button>
+            <button id="shareBtn" class="btn btn-secondary">Share</button>
+            <select id="versionSelect" aria-label="Select version"></select>
+        </div>
+
+        <!-- Description -->
+        <section class="agent-section">
+            <h2>Description</h2>
+            <p id="detailDescription" class="description-text"></p>
+        </section>
+
+        <!-- Manual / Documentation -->
+        <section class="agent-section manual-section">
+            <h2>Manual</h2>
+            <div id="detailManual" class="manual-content"></div>
+        </section>
+
+        <!-- Version History -->
+        <section class="agent-section">
+            <h2>Version History</h2>
+            <table class="version-table" id="versionTable" aria-label="Version history">
+                <thead>
+                    <tr>
+                        <th>Version</th>
+                        <th>Released</th>
+                        <th>Status</th>
+                    </tr>
+                </thead>
+                <tbody id="versionTableBody"></tbody>
+            </table>
+        </section>
+
+    </article>
+
+    <!-- Error state -->
+    <div id="detailError" class="empty-state" style="display:none">
+        <p>Agent not found or unavailable.</p>
+        <a href="/" class="btn btn-primary">Back to Discover</a>
+    </div>
+
+</main>
+
+<!-- Install Modal (loaded dynamically) -->
+<div id="installModalContainer"></div>
+
+<footer class="footer">
+    <div class="footer-container">
+        <p>&copy; 2026 Agent Manager</p>
+    </div>
+</footer>
+
+<script src="../js/auth.js"></script>
+<script src="../js/agent-detail.js"></script>
+<script src="../js/install.js"></script>
+<script src="../js/install-status.js"></script>
+<script src="../js/install-modal.js"></script>
+<script src="../js/version-history.js"></script>
+<script src="../js/like-button.js"></script>
+<script src="../js/share.js"></script>
+</body>
+</html>

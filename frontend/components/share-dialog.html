@@ -1,0 +1,68 @@
+<!--
+  Share agent dialog component (T091).
+  Loaded into agent-detail page via fetch().
+-->
+<div
+    id="shareDialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="shareDialogTitle"
+    style="
+        display:none;
+        position:fixed;inset:0;z-index:500;
+        background:rgba(0,0,0,0.45);
+        align-items:center;justify-content:center;
+    "
+>
+    <div style="background:#fff;border-radius:8px;padding:1.75rem;max-width:480px;width:92%;box-shadow:0 8px 32px rgba(0,0,0,0.18);position:relative;">
+
+        <button
+            id="shareDialogClose"
+            aria-label="Close dialog"
+            style="position:absolute;top:1rem;right:1rem;background:none;border:none;font-size:1.3rem;cursor:pointer;"
+        >✕</button>
+
+        <h2 id="shareDialogTitle" style="margin-top:0;font-size:1.1rem;">Share This Agent</h2>
+
+        <form id="shareForm" novalidate>
+            <input type="hidden" id="shareAgentId">
+
+            <div style="margin-bottom:1rem;">
+                <label for="shareEmail" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                    Recipient Email <span style="color:#c0392b">*</span>
+                </label>
+                <input
+                    type="email"
+                    id="shareEmail"
+                    name="recipient_email"
+                    required
+                    placeholder="colleague@example.com"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+                    aria-required="true"
+                >
+            </div>
+
+            <div style="margin-bottom:1.25rem;">
+                <label for="shareMessage" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                    Message <span style="font-weight:400;font-size:0.83rem;color:#555;">(optional)</span>
+                </label>
+                <textarea
+                    id="shareMessage"
+                    name="message"
+                    rows="3"
+                    maxlength="1000"
+                    placeholder="Thought you'd find this useful…"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;resize:vertical;"
+                ></textarea>
+            </div>
+
+            <p id="shareFormError" role="alert" style="color:#c0392b;font-size:0.85rem;margin:0 0 0.75rem;display:none;"></p>
+            <p id="shareFormSuccess" role="status" style="color:#155724;font-size:0.85rem;margin:0 0 0.75rem;display:none;"></p>
+
+            <div style="display:flex;gap:0.75rem;justify-content:flex-end;">
+                <button type="button" id="shareCancelBtn" style="background:transparent;border:1px solid #ccc;border-radius:6px;padding:0.4rem 0.9rem;cursor:pointer;">Cancel</button>
+                <button type="submit" id="shareSendBtn" style="background:#0078d4;color:#fff;border:none;border-radius:6px;padding:0.5rem 1.25rem;cursor:pointer;">Send</button>
+            </div>
+        </form>
+    </div>
+</div>

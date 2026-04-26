@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agents Store - Discover &amp; Manage VS Code Agents</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<!-- Toast Container -->
+<div id="toastContainer" class="toast-container"></div>
+
+<!-- Sidebar -->
+<aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+        <span>🤖</span>
+        <span class="brand-text">Agents Store</span>
+    </div>
+    <nav class="sidebar-nav">
+        <a href="#" class="sidebar-link active" data-page="discoverPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+            <span>Discover</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="myAgentsPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
+            <span>My Agents</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="publishPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
+            <span>Publish</span>
+        </a>
+    </nav>
+    <div class="sidebar-footer">
+        <a href="#" class="sidebar-link" id="authLink">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><polyline points="10 17 15 12 10 7"/><line x1="15" y1="12" x2="3" y2="12"/></svg>
+            <span>Sign In</span>
+        </a>
+    </div>
+</aside>
+
+<!-- Mobile overlay -->
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<!-- Main wrapper -->
+<div class="main-wrap">
+
+    <!-- Mobile topbar -->
+    <header class="topbar">
+        <button class="hamburger" id="hamburger" aria-label="Open menu">
+            <span></span><span></span><span></span>
+        </button>
+        <span class="topbar-brand">🤖 Agents Store</span>
+        <a href="#" class="topbar-auth" id="topbarAuthLink">Sign In</a>
+    </header>
+
+    <main id="mainContent">
+
+        <!-- Discover Page -->
+        <section id="discoverPage" class="page active">
+            <div class="hero">
+                <div class="hero-inner">
+                    <h1>Discover VS Code Agents</h1>
+                    <p>Find the perfect agents to enhance your development workflow</p>
+                    <div class="search-box">
+                        <div class="search-input-wrap">
+                            <svg class="search-icon" xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                            <input type="text" id="searchInput" placeholder="Search agents by name or description…">
+                        </div>
+                        <button id="searchBtn">Search</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="page-body">
+                <div class="filters-bar">
+                    <div class="filter-tabs" id="categoryTabs">
+                        <button class="tab-btn active" data-category="">All</button>
+                        <button class="tab-btn" data-category="productivity">Productivity</button>
+                        <button class="tab-btn" data-category="debugging">Debugging</button>
+                        <button class="tab-btn" data-category="testing">Testing</button>
+                        <button class="tab-btn" data-category="formatting">Formatting</button>
+                        <button class="tab-btn" data-category="documentation">Documentation</button>
+                    </div>
+                    <select id="sortFilter" class="sort-select">
+                        <option value="newest">Most Recent</option>
+                        <option value="popular">Most Popular</option>
+                        <option value="name">By Name</option>
+                    </select>
+                </div>
+
+                <!-- Hidden select kept for filters.js compatibility -->
+                <select id="categoryFilter" style="display:none">
+                    <option value="">All Categories</option>
+                    <option value="productivity">Productivity</option>
+                    <option value="debugging">Debugging</option>
+                    <option value="testing">Testing</option>
+                    <option value="formatting">Formatting</option>
+                    <option value="documentation">Documentation</option>
+                </select>
+
+                <div class="agents-grid" id="agentsGrid"></div>
+
+                <div class="loading" id="loadingSpinner" style="display:none;">
+                    <div class="spinner"></div>
+                    <p>Loading agents…</p>
+                </div>
+
+                <div class="empty-state" id="emptyState" style="display:none;">
+                    <div class="empty-icon">🔍</div>
+                    <h3>No agents found</h3>
+                    <p>Try adjusting your search or browse all categories.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- My Agents Page -->
+        <section id="myAgentsPage" class="page">
+            <div class="page-header">
+                <h1>My Agents</h1>
+                <button id="publishNewBtn" class="btn btn-primary">+ Publish New Agent</button>
+            </div>
+            <div id="myAgentsList" class="my-agents-container"></div>
+        </section>
+
+        <!-- Publish Page -->
+        <section id="publishPage" class="page">
+            <div class="page-header">
+                <h1>Publish an Agent</h1>
+            </div>
+            <div class="form-card">
+                <form id="publishForm" onsubmit="publishAgent(event)">
+                    <!-- Step 1: Upload file first -->
+                    <div class="form-group">
+                        <label for="agentFile">Agent File (.md or .zip) *</label>
+                        <input type="file" id="agentFile" name="agentFile" accept=".md,.zip" required>
+                        <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Upload your .instructions.md, .prompt.md, .agent.md or a .zip containing agent files</small>
+                    </div>
+
+                    <!-- Analysis status area -->
+                    <div id="analyzeStatus" class="analyze-status" style="display:none"></div>
+
+                    <!-- Step 2: Fields auto-filled by LLM (editable) -->
+                    <div id="publishFormFields" style="display:none">
+                        <div class="form-group">
+                            <label for="agentName">Agent Name *</label>
+                            <input type="text" id="agentName" name="agentName" required placeholder="e.g. TypeScript Refactor Helper">
+                        </div>
+                        <div class="form-group">
+                            <label for="agentDescription">Description *</label>
+                            <textarea id="agentDescription" name="agentDescription" rows="4" required placeholder="Describe what your agent does…"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="agentManual">User Manual <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(auto-generated, you can edit)</span></label>
+                            <textarea id="agentManual" name="agentManual" rows="6" placeholder="Step-by-step usage instructions…"></textarea>
+                        </div>
+                        <div class="form-group">
+                            <label for="agentCategory">Category *</label>
+                            <select id="agentCategory" name="agentCategory" required>
+                                <option value="">Select a category</option>
+                                <option value="productivity">Productivity</option>
+                                <option value="debugging">Debugging</option>
+                                <option value="testing">Testing</option>
+                                <option value="formatting">Formatting</option>
+                                <option value="documentation">Documentation</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label for="agentRepoUrl">GitHub Repository URL</label>
+                            <input type="url" id="agentRepoUrl" name="agentRepoUrl" placeholder="https://github.com/user/repo">
+                        </div>
+                        <div class="form-group">
+                            <label>Contributors <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional — people who contributed to this agent)</span></label>
+                            <div id="contributorsList">
+                                <div class="contributor-row">
+                                    <input type="text" name="contributors" class="contributor-input" placeholder="Name, @github-username, or email">
+                                    <button type="button" class="btn-remove-contributor" onclick="removeContributor(this)" title="Remove">×</button>
+                                </div>
+                            </div>
+                            <button type="button" class="btn btn-ghost btn-sm add-contributor-btn" onclick="addContributor()">+ Add Contributor</button>
+                        </div>
+                        <div class="form-group form-check">
+                            <input type="checkbox" id="agentTerms" name="agentTerms" required>
+                            <label for="agentTerms">I agree to the <a href="#" class="link">Terms of Service</a></label>
+                        </div>
+                        <div class="form-actions">
+                            <button type="submit" class="btn btn-primary">Publish Agent</button>
+                            <button type="button" class="btn btn-ghost" onclick="navigateTo('discoverPage')">Cancel</button>
+                        </div>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <!-- Agent Detail Page -->
+        <section id="agentDetailPage" class="page">
+            <div class="agent-detail">
+                <button id="backBtn" class="btn btn-ghost">← Back</button>
+                <div id="agentDetailContent"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <footer class="footer">
+        <div class="footer-inner">
+            <p>© 2025 Agent Manager. All rights reserved.</p>
+            <ul class="footer-links">
+                <li><a href="#">Privacy</a></li>
+                <li><a href="#">Terms</a></li>
+                <li><a href="#">Support</a></li>
+            </ul>
+        </div>
+    </footer>
+</div>
+
+<!-- Auth Modal -->
+<div id="authModal" class="modal">
+    <div class="modal-content">
+        <button class="close">&times;</button>
+        <div id="authFormContainer"></div>
+    </div>
+</div>
+
+<!-- Comments Modal -->
+<div id="commentsModal" class="modal" style="display:none">
+    <div class="modal-content modal-content-lg">
+        <button class="close" onclick="closeCommentsModal()">&times;</button>
+        <h2 id="commentsModalTitle">Comments</h2>
+        <div id="commentsList" class="comments-list"></div>
+        <div id="commentsLoginPrompt" class="comments-login-prompt" style="display:none">
+            <p>Please <a href="#" onclick="openModal(); closeCommentsModal(); return false;">sign in</a> to leave a comment.</p>
+        </div>
+        <form id="commentForm" class="comment-form" style="display:none" onsubmit="submitComment(event)">
+            <textarea id="commentContent" class="comment-textarea" placeholder="Write your feedback…" rows="3" maxlength="2000" required></textarea>
+            <button type="submit" class="btn btn-primary">Post Comment</button>
+        </form>
+    </div>
+</div>
+
+<!-- Edit Agent Modal -->
+<div id="editAgentModal" class="modal" style="display:none">
+    <div class="modal-content">
+        <button class="close" onclick="closeEditAgentModal()">&times;</button>
+        <h2>Edit Agent</h2>
+        <form id="editAgentForm" onsubmit="submitEditAgent(event)">
+            <input type="hidden" id="editAgentId">
+            <div class="form-group">
+                <label for="editAgentName">Name</label>
+                <input type="text" id="editAgentName" class="form-control" required maxlength="255">
+            </div>
+            <div class="form-group">
+                <label for="editAgentDescription">Description</label>
+                <textarea id="editAgentDescription" class="form-control" rows="4" maxlength="2000"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="editAgentCategory">Category</label>
+                <select id="editAgentCategory" class="form-control">
+                    <option value="">— Select category —</option>
+                    <option value="productivity">Productivity</option>
+                    <option value="code-generation">Code Generation</option>
+                    <option value="code-review">Code Review</option>
+                    <option value="testing">Testing</option>
+                    <option value="documentation">Documentation</option>
+                    <option value="devops">DevOps</option>
+                    <option value="data-analysis">Data Analysis</option>
+                    <option value="security">Security</option>
+                    <option value="other">Other</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label for="editAgentRepo">Repository URL</label>
+                <input type="url" id="editAgentRepo" class="form-control" maxlength="500" placeholder="https://github.com/...">
+            </div>
+            <div class="form-group" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                <button type="button" class="btn btn-secondary" onclick="closeEditAgentModal()">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script src="/js/agent-cards.js"></script>
+<script src="/js/search.js"></script>
+<script src="/js/filters.js"></script>
+<script src="/js/pagination.js"></script>
+<script src="/js/install-modal.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

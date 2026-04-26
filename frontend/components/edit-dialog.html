@@ -1,0 +1,96 @@
+<!--
+  Edit agent dialog component (T078).
+  Loaded into manager.html#editDialogContainer via fetch().
+-->
+<div
+    id="editDialog"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="editDialogTitle"
+    style="
+        display:none;
+        position:fixed;inset:0;z-index:500;
+        background:rgba(0,0,0,0.45);
+        align-items:center;justify-content:center;
+    "
+>
+    <div style="background:#fff;border-radius:8px;padding:1.75rem;max-width:520px;width:92%;box-shadow:0 8px 32px rgba(0,0,0,0.18);position:relative;">
+
+        <button
+            id="editDialogClose"
+            aria-label="Close dialog"
+            style="position:absolute;top:1rem;right:1rem;background:none;border:none;font-size:1.3rem;cursor:pointer;line-height:1;"
+        >✕</button>
+
+        <h2 id="editDialogTitle" style="margin-top:0;font-size:1.1rem;">Edit Agent</h2>
+
+        <form id="editForm" novalidate>
+            <input type="hidden" id="editAgentId">
+
+            <div class="form-group" style="margin-bottom:1rem;">
+                <label for="editName" style="display:block;font-weight:600;margin-bottom:0.3rem;">
+                    Name <span style="color:#c0392b">*</span>
+                </label>
+                <input
+                    type="text"
+                    id="editName"
+                    name="name"
+                    required
+                    minlength="1"
+                    maxlength="255"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+                    aria-required="true"
+                >
+            </div>
+
+            <div class="form-group" style="margin-bottom:1rem;">
+                <label for="editCategory" style="display:block;font-weight:600;margin-bottom:0.3rem;">Category</label>
+                <select
+                    id="editCategory"
+                    name="category"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+                >
+                    <option value="">— Select category —</option>
+                    <option value="productivity">Productivity</option>
+                    <option value="debugging">Debugging</option>
+                    <option value="testing">Testing</option>
+                    <option value="formatting">Formatting</option>
+                    <option value="documentation">Documentation</option>
+                    <option value="security">Security</option>
+                    <option value="ai">AI</option>
+                    <option value="other">Other</option>
+                </select>
+            </div>
+
+            <div class="form-group" style="margin-bottom:1rem;">
+                <label for="editDescription" style="display:block;font-weight:600;margin-bottom:0.3rem;">Description</label>
+                <textarea
+                    id="editDescription"
+                    name="description"
+                    rows="3"
+                    maxlength="500"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;resize:vertical;"
+                ></textarea>
+            </div>
+
+            <div class="form-group" style="margin-bottom:1.25rem;">
+                <label for="editRepoUrl" style="display:block;font-weight:600;margin-bottom:0.3rem;">Repository URL</label>
+                <input
+                    type="url"
+                    id="editRepoUrl"
+                    name="repository_url"
+                    placeholder="https://github.com/…"
+                    maxlength="500"
+                    style="width:100%;padding:0.5rem 0.75rem;border:1px solid #ccc;border-radius:4px;font-size:0.95rem;box-sizing:border-box;"
+                >
+            </div>
+
+            <p id="editFormError" role="alert" style="color:#c0392b;font-size:0.85rem;margin:0 0 0.75rem;display:none;"></p>
+
+            <div style="display:flex;gap:0.75rem;justify-content:flex-end;">
+                <button type="button" class="btn-secondary" id="editCancelBtn">Cancel</button>
+                <button type="submit" class="btn-primary" id="editSaveBtn">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
