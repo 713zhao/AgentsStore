@@ -3,8 +3,10 @@
  * Vanilla JavaScript SPA for VS Code Agent Discovery and Management
  */
 
-// API Configuration
-const API_BASE_URL = "/api";
+// API Configuration - detect backend URL dynamically
+const API_BASE_URL = window.location.hostname === 'localhost' 
+    ? `http://localhost:8000/api`
+    : `/api`;
 const API_TIMEOUT = 30000;
 
 // State Management
@@ -121,29 +123,42 @@ const api = new APIClient(API_BASE_URL);
 // Authentication
 // ============================================================
 
-async function signIn(email, password) {
+async function signIn(identifier, password) {
     try {
-        const response = await api.post("/auth/login", { email, password });
+        const response = await api.post("/auth/login", { identifier, password });
         localStorage.setItem("auth_token", response.token);
         localStorage.setItem("user_id", response.user_id);
-        state.currentUser = { email, id: response.user_id, username: response.username || '' };
+        state.currentUser = { id: response.user_id, username: response.username || identifier };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
         navigateTo("discoverPage");
         showNotification("Signed in successfully!", "success");
     } catch (error) {
-        showNotification("Sign in failed: " + error.message, "error");
+        if (error.status === 404 || (error.message && error.message.includes("USER_NOT_FOUND"))) {
+            // No account for this identifier — switch to sign-up with prefill
+            const isEmail = identifier.includes("@");
+            showSignUpForm(isEmail ? identifier : "", !isEmail ? identifier : "");
+            showNotification(`No account for "${identifier}" — please create one.`, "info");
+        } else {
+            showNotification("Sign in failed: " + error.message, "error");
+        }
     }
 }
 
 async function signUp(email, password, username) {
     try {
-        await api.post("/auth/register", { email, password, username });
-        showNotification("Account created! Please sign in.", "success");
-        showSignInForm();
+        const response = await api.post("/auth/register", { email, password, username });
+        // Auto-login after registration
+        localStorage.setItem("auth_token", response.token);
+        localStorage.setItem("user_id", response.user_id);
+        state.currentUser = { id: response.user_id, username: response.username || username };
+        state.isAuthenticated = true;
+        updateAuthUI();
+        closeModal();
+        navigateTo("discoverPage");
+        showNotification("Account created! Welcome to UX Agents Store.", "success");
     } catch (error) {
-        // Parse 422 validation errors into a readable message
         let msg = error.message;
         try {
             const body = JSON.parse(error.message);
@@ -918,54 +933,132 @@ function showSignInForm() {
         <h2>Sign In</h2>
         <form id="signInForm">
             <div class="form-group">
-                <label>Email</label>
-                <input type="email" id="signInEmail" required>
+                <label>Email or Username</label>
+                <input type="text" id="signInId" autocomplete="username" required
+                       placeholder="e.g. john.zhao@aumovio.com or john.zhao">
+                <span class="field-error" id="signInIdErr" style="display:none"></span>
             </div>
             <div class="form-group">
                 <label>Password</label>
-                <input type="password" id="signInPassword" required>
+                <input type="password" id="signInPassword" autocomplete="current-password" required
+                       placeholder="e.g. MyPass123">
+                <span class="field-error" id="signInPwErr" style="display:none"></span>
             </div>
-            <button type="submit" class="btn btn-primary">Sign In</button>
+            <div id="signInFormErr" class="form-error" style="display:none"></div>
+            <button type="submit" class="btn btn-primary" id="signInBtn">Sign In</button>
             <p>Don't have an account? <a href="#" onclick="showSignUpForm(); return false;">Sign Up</a></p>
         </form>
     `;
 
-    document.getElementById("signInForm").onsubmit = (e) => {
+    document.getElementById("signInForm").onsubmit = async (e) => {
         e.preventDefault();
-        signIn(document.getElementById("signInEmail").value, document.getElementById("signInPassword").value);
+        const id  = (document.getElementById("signInId")?.value || "").trim();
+        const pw  = document.getElementById("signInPassword")?.value || "";
+        const btn = document.getElementById("signInBtn");
+        ["signInIdErr","signInPwErr","signInFormErr"].forEach(x => {
+            const el = document.getElementById(x); if (el) { el.textContent=""; el.style.display="none"; }
+        });
+        if (!id) { const el=document.getElementById("signInIdErr"); el.textContent="Required."; el.style.display="block"; return; }
+        if (!pw) { const el=document.getElementById("signInPwErr"); el.textContent="Required."; el.style.display="block"; return; }
+        if (btn) { btn.disabled=true; btn.textContent="Please wait…"; }
+        try { await signIn(id, pw); }
+        finally { if (btn) { btn.disabled=false; btn.textContent="Sign In"; } }
     };
 }
 
-function showSignUpForm() {
+function showSignUpForm(prefillEmail, prefillUsername) {
     const container = document.getElementById("authFormContainer");
     container.innerHTML = `
         <h2>Create Account</h2>
         <form id="signUpForm">
             <div class="form-group">
+                <label>Email address</label>
+                <input type="email" id="signUpEmail" autocomplete="email" required
+                       placeholder="e.g. john.zhao@aumovio.com">
+                <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Must be an @aumovio.com address</small>
+                <span class="field-error" id="signUpEmailErr" style="display:none"></span>
+            </div>
+            <div class="form-group" id="signUpUsernameGroup" style="display:none">
                 <label>Username</label>
-                <input type="text" id="signUpUsername" required>
+                <input type="text" id="signUpUsername" placeholder="e.g. john.zhao" maxlength="100">
+                <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Auto-filled from email — you can change it</small>
             </div>
-            <div class="form-group">
-                <label>Email</label>
-                <input type="email" id="signUpEmail" required>
-            </div>
-            <div class="form-group">
+            <div class="form-group" id="signUpPwGroup" style="display:none">
                 <label>Password</label>
-                <input type="password" id="signUpPassword" required minlength="8">
-                <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Min 8 chars, uppercase, lowercase and a number required</small>
+                <input type="password" id="signUpPassword" autocomplete="new-password" required minlength="8"
+                       placeholder="e.g. MyPass123">
+                <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Min 8 chars · uppercase · lowercase · digit</small>
+                <span class="field-error" id="signUpPwErr" style="display:none"></span>
             </div>
-            <button type="submit" class="btn btn-primary">Create Account</button>
+            <div class="form-group" id="signUpPwConfirmGroup" style="display:none">
+                <label>Confirm Password</label>
+                <input type="password" id="signUpPasswordConfirm" autocomplete="new-password" required
+                       placeholder="Re-enter your password">
+                <span class="field-error" id="signUpPwConfirmErr" style="display:none"></span>
+            </div>
+            <div id="signUpFormErr" class="form-error" style="display:none"></div>
+            <button type="submit" class="btn btn-primary" id="signUpBtn" disabled>Create Account</button>
             <p>Already have an account? <a href="#" onclick="showSignInForm(); return false;">Sign In</a></p>
         </form>
     `;
 
-    document.getElementById("signUpForm").onsubmit = (e) => {
+    let _usernameEdited = false;
+    const emailInput   = document.getElementById("signUpEmail");
+    const userInput    = document.getElementById("signUpUsername");
+    const usernameGrp  = document.getElementById("signUpUsernameGroup");
+    const pwGrp        = document.getElementById("signUpPwGroup");
+    const pwConfirmGrp = document.getElementById("signUpPwConfirmGroup");
+    const submitBtn    = document.getElementById("signUpBtn");
+
+    function _evalEmail() {
+        const v = emailInput.value.trim();
+        const emailErr = document.getElementById("signUpEmailErr");
+        emailErr.textContent=""; emailErr.style.display="none";
+        const isAumovio = /^[^\s@]+@aumovio\.com$/i.test(v);
+        if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) {
+            emailErr.textContent="Please enter a valid email."; emailErr.style.display="block";
+        } else if (v && !isAumovio) {
+            emailErr.textContent="Only @aumovio.com addresses are accepted."; emailErr.style.display="block";
+        }
+        [usernameGrp, pwGrp, pwConfirmGrp].forEach(g => { if(g) g.style.display = isAumovio ? "block" : "none"; });
+        if (submitBtn) submitBtn.disabled = !isAumovio;
+        if (isAumovio && userInput && !_usernameEdited) userInput.value = v.split("@")[0];
+    }
+    emailInput.addEventListener("input", _evalEmail);
+    if (userInput) userInput.addEventListener("input", () => { _usernameEdited = true; });
+
+    // Pre-fill if arguments were passed
+    if (prefillEmail) {
+        emailInput.value = prefillEmail;
+        _evalEmail();
+        if (prefillUsername && userInput) { userInput.value = prefillUsername; _usernameEdited = true; }
+    }
+
+    document.getElementById("signUpForm").onsubmit = async (e) => {
         e.preventDefault();
-        signUp(
-            document.getElementById("signUpEmail").value,
-            document.getElementById("signUpPassword").value,
-            document.getElementById("signUpUsername").value
-        );
+        const email   = emailInput.value.trim();
+        const user    = userInput?.value.trim() || "";
+        const pw      = document.getElementById("signUpPassword")?.value || "";
+        const pwConf  = document.getElementById("signUpPasswordConfirm")?.value || "";
+        const btn     = document.getElementById("signUpBtn");
+        const formErr = document.getElementById("signUpFormErr");
+        const pwErr   = document.getElementById("signUpPwErr");
+        const cfmErr  = document.getElementById("signUpPwConfirmErr");
+        [formErr, pwErr, cfmErr].forEach(el => { if(el) { el.textContent=""; el.style.display="none"; } });
+        if (!/^[^\s@]+@aumovio\.com$/i.test(email)) { const el=document.getElementById("signUpEmailErr"); el.textContent="Only @aumovio.com allowed."; el.style.display="block"; return; }
+        const pwErrs = [];
+        if (pw.length < 8)       pwErrs.push("8+ chars");
+        if (!/[A-Z]/.test(pw))   pwErrs.push("uppercase");
+        if (!/[a-z]/.test(pw))   pwErrs.push("lowercase");
+        if (!/[0-9]/.test(pw))   pwErrs.push("digit");
+        if (pwErrs.length) { pwErr.textContent="Password needs: "+pwErrs.join(", ")+"."; pwErr.style.display="block"; return; }
+        if (pw !== pwConf) { cfmErr.textContent="Passwords do not match."; cfmErr.style.display="block"; return; }
+        if (btn) { btn.disabled=true; btn.textContent="Please wait…"; }
+        try { await signUp(email, pw, user); }
+        catch (err) {
+            if (formErr) { formErr.textContent = err.message || "Registration failed."; formErr.style.display="block"; }
+        }
+        finally { if (btn) { btn.disabled=false; btn.textContent="Create Account"; } }
     };
 }
 

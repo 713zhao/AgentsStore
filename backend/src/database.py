@@ -39,12 +39,21 @@ def init_db():
             autoflush=False,
         )
     except Exception as e:
-        raise RuntimeError(f"Failed to initialize database: {e}")
+        if settings.debug:
+            # In development mode, log the error but continue
+            from .logging_config import logger
+            logger.warning(f"Database connection failed (development mode): {e}")
+        else:
+            raise RuntimeError(f"Failed to initialize database: {e}")
 
 
 async def get_db():
     """Dependency for FastAPI to get database session"""
     if async_session is None:
+        if settings.debug:
+            # Dev mode: no DB — route handlers must check for None and use mock services
+            yield None
+            return
         raise RuntimeError("Database not initialized. Call init_db() on startup.")
     async with async_session() as session:
         try:

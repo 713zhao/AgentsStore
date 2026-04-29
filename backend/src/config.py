@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     
     # Application
     app_name: str = "VS Code Agent Manager"
-    debug: bool = False
+    debug: bool = True
     log_level: str = "INFO"
     
     class Config:

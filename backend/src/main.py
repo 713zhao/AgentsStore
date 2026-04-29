@@ -59,10 +59,14 @@ app.add_middleware(ErrorHandlerMiddleware)
 # Mount API router
 app.include_router(api_router)
 
-# Serve frontend static files (serve from frontend/ directory)
-frontend_dir = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")
-if os.path.isdir(frontend_dir):
-    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
+# NOTE: Frontend is served separately on port 3000
+# Static files mount removed to avoid conflicts with API routes
+# See frontend/index.html for the frontend app
+
+# In production, uncomment below to serve frontend from backend:
+# frontend_dir = os.path.join(os.path.dirname(__file__), "..", "..", "frontend")
+# if os.path.isdir(frontend_dir):
+#     app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
 
 @app.get("/health", tags=["System"])

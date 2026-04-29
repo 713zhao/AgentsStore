@@ -31,7 +31,7 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    email: EmailStr
+    identifier: str  # email address or username
     password: str
 
 

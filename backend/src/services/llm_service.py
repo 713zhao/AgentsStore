@@ -1,17 +1,18 @@
 """
 LLM service for AI-powered agent file analysis (T068).
-Uses OpenAI GPT-4 with GPT-3.5-turbo fallback on RateLimitError.
+Uses VIO API with Claude 4.5 Sonnet and Claude 3.5 Sonnet fallback on RateLimitError.
 """
 import json
 import re
 from typing import Optional
-from openai import AsyncOpenAI
 import openai
 
 from ..logging_config import logger
+from ..external import vio_client
 
-PRIMARY_MODEL = "gpt-4"
-FALLBACK_MODEL = "gpt-3.5-turbo"
+# Models will be loaded from VIO config
+PRIMARY_MODEL = vio_client.PRIMARY_MODEL
+FALLBACK_MODEL = vio_client.FALLBACK_MODEL
 MAX_DESCRIPTION_LENGTH = 500
 
 SYSTEM_PROMPT = (
@@ -219,10 +220,11 @@ def parse_form_analysis(response_text: str) -> dict:
 
 
 class LLMService:
-    """Wraps the OpenAI API to analyze agent files and produce structured metadata."""
+    """Wraps the VIO API to analyze agent files and produce structured metadata."""
 
-    def __init__(self, api_key: Optional[str] = None):
-        self._client = AsyncOpenAI(api_key=api_key) if api_key else AsyncOpenAI()
+    def __init__(self):
+        """Initialize LLM service with VIO client."""
+        self._client = vio_client.client
 
     async def analyze_agent_files(
         self,
@@ -232,7 +234,7 @@ class LLMService:
         """
         Call the LLM with agent file contents and return parsed metadata.
 
-        Tries GPT-4 first; falls back to GPT-3.5-turbo on RateLimitError.
+        Tries PRIMARY_MODEL first; falls back to FALLBACK_MODEL on RateLimitError.
 
         Returns:
             dict with keys: description, manual
@@ -286,23 +288,30 @@ class LLMService:
         try:
             return await self._call_model_with_prompt(PRIMARY_MODEL, system_prompt, user_message)
         except openai.RateLimitError:
-            logger.warning("GPT-4 rate limit hit, falling back to GPT-3.5-turbo")
+            logger.warning(f"VIO rate limit hit, falling back to {FALLBACK_MODEL}")
             return await self._call_model_with_prompt(FALLBACK_MODEL, system_prompt, user_message)
+        except Exception as exc:
+            # Additional error handling for other VIO API errors
+            logger.warning(f"LLM service error with {PRIMARY_MODEL}: {str(exc)}")
+            try:
+                return await self._call_model_with_prompt(FALLBACK_MODEL, system_prompt, user_message)
+            except Exception as fallback_exc:
+                logger.error(f"Fallback model also failed: {str(fallback_exc)}")
+                raise
 
     async def _call_model(self, model: str, user_message: str) -> str:
         return await self._call_model_with_prompt(model, SYSTEM_PROMPT, user_message)
 
     async def _call_model_with_prompt(self, model: str, system_prompt: str, user_message: str) -> str:
-        response = await self._client.chat.completions.create(
+        """Call VIO API with the specified model and prompts."""
+        response_content, _ = await vio_client.ask_question(
+            question=user_message,
+            system_prompt=system_prompt,
             model=model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_message},
-            ],
             temperature=0.2,
             max_tokens=2500,
         )
-        return response.choices[0].message.content or ""
+        return response_content
 
     def _build_user_message(
         self,

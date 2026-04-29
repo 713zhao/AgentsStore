@@ -80,21 +80,38 @@ async def list_agents(
     - **page**: 1-based page number
     - **limit**: results per page (max 100)
     """
-    installed_by_user_id: Optional[uuid.UUID] = None
-    if installed is True:
-        installed_by_user_id = _optional_user_id(request)
+    # Fallback to mock data in development mode
+    from ...services.mock_data_service import MockAgentData
+    from ...config import settings
+    
+    if settings.debug:
+        agents = MockAgentData.get_sample_agents(search=search, category=category)
+        limit = min(limit, 100)
+        offset = (page - 1) * limit
+        total = len(agents)
+        paginated = agents[offset:offset + limit]
+        return AgentListResponse(agents=paginated, total=total, page=page, limit=limit)
+    
+    # Original database-based implementation
+    try:
+        installed_by_user_id: Optional[uuid.UUID] = None
+        if installed is True:
+            installed_by_user_id = _optional_user_id(request)
 
-    svc = AgentService(db)
-    result = await svc.list_agents(
-        search=search,
-        category=category,
-        author=author,
-        installed_by_user_id=installed_by_user_id,
-        sort=sort,
-        page=page,
-        limit=limit,
-    )
-    return result
+        svc = AgentService(db)
+        result = await svc.list_agents(
+            search=search,
+            category=category,
+            author=author,
+            installed_by_user_id=installed_by_user_id,
+            sort=sort,
+            page=page,
+            limit=limit,
+        )
+        return result
+    except Exception as e:
+        # In production, re-raise the exception
+        raise
 
 
 @router.get("/me", response_model=AgentListResponse)

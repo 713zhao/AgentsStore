@@ -144,7 +144,7 @@
 
     /** Render the full agent detail into the DOM. */
     function _renderAgent(agent) {
-        document.title = `${agent.name || 'Agent'} — Agent Manager`;
+        document.title = `${agent.name || 'Agent'} — UX Agents Store`;
 
         const set = function (id, value) {
             const el = document.getElementById(id);

@@ -121,7 +121,7 @@
     /** Show an error message in place of the grid. */
     function renderError(message) {
         const grid = document.getElementById('agentsGrid');
-        const loading = document.getElementById('loadingAgents');
+        const loading = document.getElementById('loadingSpinner');
         if (loading) loading.style.display = 'none';
         if (grid) {
             grid.innerHTML = `<p class="error-message" role="alert">${_esc(message)}</p>`;
