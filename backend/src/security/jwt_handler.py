@@ -9,7 +9,7 @@ from ..config import settings
 from ..logging_config import logger
 
 
-def create_access_token(user_id: uuid.UUID, expires_delta: Optional[timedelta] = None) -> tuple[str, datetime]:
+def create_access_token(user_id: uuid.UUID, expires_delta: Optional[timedelta] = None, username: Optional[str] = None) -> tuple[str, datetime]:
     """
     Create a signed JWT access token.
     
@@ -27,6 +27,8 @@ def create_access_token(user_id: uuid.UUID, expires_delta: Optional[timedelta] =
         "iat": datetime.now(timezone.utc),
         "jti": str(uuid.uuid4()),  # unique token ID for revocation
     }
+    if username:
+        payload["username"] = username
 
     token = jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
     return token, expire

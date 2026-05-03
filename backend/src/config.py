@@ -7,9 +7,15 @@ from typing import Optional
 
 class Settings(BaseSettings):
     """Application settings from environment variables"""
-    
+
+    # Storage backend: "json" (default, no DB), "sqlite" (file-based), "postgresql" (production)
+    storage_backend: str = "json"
+
     # Database
     database_url: str = "postgresql+psycopg://user:password@localhost:5432/agents_manager"
+
+    # SQLite — used when storage_backend = "sqlite"
+    sqlite_path: str = "./data/agents.db"
     
     # Redis
     redis_url: str = "redis://localhost:6379"
@@ -30,7 +36,7 @@ class Settings(BaseSettings):
     
     # Application
     app_name: str = "VS Code Agent Manager"
-    debug: bool = True
+    debug: bool = False
     log_level: str = "INFO"
     
     class Config:

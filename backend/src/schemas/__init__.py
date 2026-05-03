@@ -121,6 +121,7 @@ class AgentResponse(BaseModel):
     repository_url: Optional[str]
     license: Optional[str]
     contributors: List[str] = []
+    attached_files: List[dict] = []
     like_count: int
     comment_count: int = 0
     is_active: bool
@@ -131,6 +132,21 @@ class AgentResponse(BaseModel):
     @field_validator("contributors", mode="before")
     @classmethod
     def parse_contributors(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except (json.JSONDecodeError, ValueError):
+                return []
+        return []
+
+    @field_validator("attached_files", mode="before")
+    @classmethod
+    def parse_attached_files(cls, v):
         if v is None:
             return []
         if isinstance(v, list):

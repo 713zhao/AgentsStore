@@ -1,57 +1,85 @@
 """
-Database configuration and connection management
+Database configuration and connection management.
+
+storage_backend options (set via STORAGE_BACKEND env var or config):
+  "json"       — no DB, all data in JSON files under backend/data/  (default)
+  "sqlite"     — SQLite file at SQLITE_PATH (zero-config, great for local dev)
+  "postgresql" — PostgreSQL at DATABASE_URL (production)
 """
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker, declarative_base
 from .config import settings
 
-# Database URL for async SQLAlchemy (asyncpg driver)
-_url = settings.database_url
-if "://" in _url and not "+asyncpg" in _url:
-    # Normalize any postgresql:// or postgresql+psycopg:// to postgresql+asyncpg://
-    _proto = _url.split("://", 1)
-    DATABASE_URL = "postgresql+asyncpg://" + _proto[1]
-else:
-    DATABASE_URL = _url
-
 # Base class for ORM models
 Base = declarative_base()
 
-# Create async engine (deferred creation to avoid requiring libpq at import time)
+# Resolved async database URL (computed once at import time)
+def _resolve_db_url() -> str:
+    backend = settings.storage_backend.lower()
+    if backend == "sqlite":
+        import os
+        path = settings.sqlite_path
+        # Ensure data directory exists
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        return f"sqlite+aiosqlite:///{path}"
+    elif backend == "postgresql":
+        url = settings.database_url
+        if "://" in url and "+asyncpg" not in url:
+            url = "postgresql+asyncpg://" + url.split("://", 1)[1]
+        return url
+    return ""   # json mode — no URL needed
+
+DATABASE_URL = _resolve_db_url()
+
+# Create async engine (deferred creation to avoid requiring drivers at import time)
 engine = None
 async_session = None
 
 
 def init_db():
-    """Initialize database connection (call during app startup)"""
+    """Initialize database engine (called during app startup)."""
     global engine, async_session
+
+    if settings.storage_backend.lower() == "json":
+        return  # JSON mode — no DB engine needed
+
     try:
-        engine = create_async_engine(
-            DATABASE_URL,
-            echo=settings.debug,
-            pool_size=20,
-            max_overflow=0,
-        )
+        is_sqlite = settings.storage_backend.lower() == "sqlite"
+        engine_kwargs = dict(echo=settings.debug)
+        if is_sqlite:
+            # SQLite does not support pool_size / max_overflow
+            engine_kwargs["connect_args"] = {"check_same_thread": False}
+        else:
+            engine_kwargs["pool_size"] = 20
+            engine_kwargs["max_overflow"] = 0
+
+        engine = create_async_engine(DATABASE_URL, **engine_kwargs)
         async_session = sessionmaker(
-            engine, 
-            class_=AsyncSession, 
+            engine,
+            class_=AsyncSession,
             expire_on_commit=False,
             autoflush=False,
         )
-    except Exception as e:
+    except Exception as exc:
         if settings.debug:
-            # In development mode, log the error but continue
             from .logging_config import logger
-            logger.warning(f"Database connection failed (development mode): {e}")
+            logger.warning(f"Database connection failed: {exc}")
         else:
-            raise RuntimeError(f"Failed to initialize database: {e}")
+            raise RuntimeError(f"Failed to initialize database: {exc}")
+
+
+async def create_tables():
+    """Create all ORM tables (used for SQLite auto-migration on startup)."""
+    if engine is None:
+        return
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
 
 
 async def get_db():
-    """Dependency for FastAPI to get database session"""
+    """FastAPI dependency — yields an AsyncSession or None (json mode)."""
     if async_session is None:
-        if settings.debug:
-            # Dev mode: no DB — route handlers must check for None and use mock services
+        if settings.storage_backend.lower() == "json":
             yield None
             return
         raise RuntimeError("Database not initialized. Call init_db() on startup.")
@@ -60,3 +88,4 @@ async def get_db():
             yield session
         finally:
             await session.close()
+

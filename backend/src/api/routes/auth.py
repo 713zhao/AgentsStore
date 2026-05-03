@@ -18,6 +18,7 @@ from ...schemas import (
     UserLoginRequest,
     TokenResponse,
     UserResponse,
+    UserPublicResponse,
     LogoutRequest,
 )
 from ...security.password import hash_password, verify_password
@@ -38,7 +39,7 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
     - Creates a session and returns JWT token
     - In debug mode without DB: uses in-memory MockAuthService
     """
-    if settings.debug:
+    if settings.storage_backend == "json":
         # Debug mode: use in-memory mock (no DB required)
         from ...services.mock_auth_service import MockAuthService
         try:
@@ -93,7 +94,7 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
       (allows the frontend to auto-redirect to sign-up with pre-filled fields)
     - In debug mode without DB: uses in-memory MockAuthService
     """
-    if settings.debug:
+    if settings.storage_backend == "json":
         # Debug mode: use in-memory mock (no DB required)
         from ...services.mock_auth_service import MockAuthService
         try:
@@ -151,6 +152,44 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
     return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+
+
+@router.get("/me", response_model=UserPublicResponse)
+async def get_me(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Validate JWT and return the current user's public profile."""
+    from ...security.jwt_handler import decode_access_token
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    try:
+        payload = decode_access_token(auth.split(" ", 1)[1])
+        user_id_str = payload.get("sub")
+        if not user_id_str:
+            raise ValueError("No sub claim")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+    if settings.storage_backend == "json":
+        from ...services.mock_auth_service import MockAuthService
+        user = MockAuthService.get_user_by_id(user_id_str)
+        if user:
+            return user
+        # Token valid but user not in mock store (backend restarted) — return minimal profile
+        return UserPublicResponse(
+            id=uuid.UUID(user_id_str),
+            username=None,
+            is_maintainer=False,
+            created_at=datetime.now(timezone.utc),
+        )
+
+    result = await db.execute(select(User).where(User.id == uuid.UUID(user_id_str)))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -223,3 +262,5 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     return user
+
+

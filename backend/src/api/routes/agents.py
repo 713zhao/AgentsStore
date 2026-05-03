@@ -84,7 +84,7 @@ async def list_agents(
     from ...services.mock_data_service import MockAgentData
     from ...config import settings
     
-    if settings.debug:
+    if settings.storage_backend == "json":
         agents = MockAgentData.get_sample_agents(search=search, category=category)
         limit = min(limit, 100)
         offset = (page - 1) * limit
@@ -122,9 +122,17 @@ async def list_my_agents(
     db: AsyncSession = Depends(get_db),
 ):
     """Return agents published by the currently authenticated user."""
+    from ...config import settings
     user_id = _require_user_id(request)
     limit = min(limit, 100)
     offset = (page - 1) * limit
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agents = MockAgentData.get_agents_by_author(str(user_id))
+        total = len(agents)
+        paginated = agents[offset:offset + limit]
+        return AgentListResponse(agents=paginated, total=total, page=page, limit=limit)
 
     count_result = await db.execute(
         select(Agent).where(Agent.author_id == user_id, Agent.is_active == True)  # noqa: E712
@@ -151,6 +159,14 @@ async def get_agent(
     """
     Return full agent detail including version history and author info.
     """
+    from ...config import settings
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        return agent
+
     svc = AgentService(db)
     agent = await svc.get_agent_by_id(agent_id)
     if not agent:
@@ -164,22 +180,28 @@ async def get_agent(
 @router.post("/analyze", status_code=status.HTTP_200_OK)
 async def analyze_agent_file(
     agent_file: UploadFile = File(...),
+    skill_files: Optional[List[UploadFile]] = File(default=None),
+    tool_files: Optional[List[UploadFile]] = File(default=None),
 ):
     """
-    Analyze an uploaded agent file via LLM and return suggested form fields.
-
-    Returns:
-        name, description, category, is_valid_vscode_agent, validation_message
+    Analyze an uploaded agent file (plus optional skill/tool files) via LLM
+    and return suggested form fields.
     """
     validator = FileValidationService()
     content_bytes = await validator.validate_single_file(agent_file)
     content_text = content_bytes.decode("utf-8", errors="replace")
 
+    # Collect skill file names and tool file names for context
+    skill_names = [f.filename for f in (skill_files or []) if f and f.filename]
+    tool_names  = [f.filename for f in (tool_files  or []) if f and f.filename]
+
     llm = LLMService()
     result = await llm.analyze_for_publish_form(
         content_text[:12000],
         filename=agent_file.filename or "",
-    )  # cap to ~12K chars for token budget
+        skill_files=skill_names,
+        tool_files=tool_names,
+    )
     return result
 
 
@@ -194,7 +216,8 @@ async def create_agent(
     contributors: Optional[List[str]] = Form(default=None),
     manual: Optional[str] = Form(default=None),
     agent_file: UploadFile = File(...),
-    skills_file: Optional[UploadFile] = File(default=None),
+    skill_files: Optional[List[UploadFile]] = File(default=None),
+    tool_files: Optional[List[UploadFile]] = File(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     """
@@ -202,7 +225,48 @@ async def create_agent(
     User-provided description takes precedence; falls back to LLM-generated one.
     Requires authentication.
     """
+    from ...config import settings
     author_id = _require_user_id(request)
+
+    # Normalize contributors: strip blank entries
+    clean_contributors = [c.strip() for c in (contributors or []) if c and c.strip()]
+
+    final_description = description.strip() if description and description.strip() else None
+    final_manual = manual.strip() if manual and manual.strip() else None
+
+    if settings.storage_backend == "json":
+        # Debug mode: skip file processing and DB, store in memory
+        from ...services.mock_data_service import MockAgentData
+        from ...services.mock_auth_service import MockAuthService
+        user = MockAuthService.get_user_by_id(str(author_id))
+        author_username = user["username"] if user else str(author_id)
+        # Build attached_files list from uploaded filenames
+        _skill_names = [f.filename for f in (skill_files or []) if f and f.filename]
+        _tool_names  = [f.filename for f in (tool_files  or []) if f and f.filename]
+        _attached: List[dict] = []
+        if agent_file.filename:
+            _attached.append({"name": agent_file.filename, "type": "agent", "path": f".github/agents/{agent_file.filename}"})
+        for fn in _skill_names:
+            _attached.append({"name": fn, "type": "skill", "path": f".github/skills/{fn}"})
+        for fn in _tool_names:
+            _attached.append({"name": fn, "type": "tool", "path": f".github/tools/{fn}"})
+        agent = MockAgentData.create_agent(
+            author_id=str(author_id),
+            author_username=author_username,
+            name=name,
+            description=final_description or name,
+            manual=final_manual or "",
+            category=category,
+            repository_url=repository_url,
+            license=license or "MIT",
+            contributors=clean_contributors or None,
+            attached_files=_attached or None,
+        )
+        return AgentCreateResponse(
+            agent_id=agent["id"],
+            version="1.0.0",
+            message="Agent published successfully",
+        )
 
     processor = FileProcessorService()
     processed = await processor.process_agent_upload(agent_file, skills_file)
@@ -213,9 +277,6 @@ async def create_agent(
 
     # Prefer the user-provided manual; fall back to LLM result
     final_manual = (manual.strip() if manual and manual.strip() else processed["manual"])
-
-    # Normalize contributors: strip blank entries
-    clean_contributors = [c.strip() for c in (contributors or []) if c and c.strip()]
 
     svc = AgentService(db)
     agent = await svc.create_agent(
@@ -249,7 +310,25 @@ async def update_agent(
     Update agent metadata. Only the agent's author may do this.
     Requires authentication.
     """
+    from ...config import settings
     user_id = _require_user_id(request)
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        existing = MockAgentData.get_agent_by_id(str(agent_id))
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        if str(user_id) != str(existing["author_id"]):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the author of this agent")
+        updated = MockAgentData.update_agent(
+            str(agent_id),
+            name=update_data.name,
+            description=update_data.description,
+            category=update_data.category,
+            repository_url=update_data.repository_url,
+        )
+        return updated
+
     svc = AgentService(db)
     existing = await svc.get_agent_by_id(agent_id)
     if not existing:
@@ -283,7 +362,19 @@ async def delete_agent(
     Soft-delete an agent. Only the agent's author may do this.
     Requires authentication.
     """
+    from ...config import settings
     user_id = _require_user_id(request)
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        existing = MockAgentData.get_agent_by_id(str(agent_id))
+        if not existing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        if str(user_id) != str(existing["author_id"]):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not the author of this agent")
+        MockAgentData.delete_agent(str(agent_id))
+        return
+
     svc = AgentService(db)
     existing = await svc.get_agent_by_id(agent_id)
     if not existing:
@@ -353,12 +444,37 @@ async def rollback_agent_version(
 # Comments endpoints
 # =============================================================================
 
+@router.post("/{agent_id}/like")
+async def toggle_like(
+    agent_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Toggle like/unlike for the authenticated user on an agent."""
+    from ...config import settings
+    user_id = _require_user_id(request)
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        result = MockAgentData.toggle_like(str(agent_id), str(user_id))
+        if result is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        return result
+
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Like feature requires database")
+
+
 @router.get("/{agent_id}/comments", response_model=List[CommentResponse])
 async def list_comments(
     agent_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
 ):
     """Return all comments for an agent, newest first."""
+    from ...config import settings
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        return MockAgentData.get_comments(str(agent_id))
+
     result = await db.execute(
         select(AgentComment)
         .where(AgentComment.agent_id == agent_id)
@@ -386,7 +502,26 @@ async def create_comment(
     db: AsyncSession = Depends(get_db),
 ):
     """Post a comment on an agent. Requires authentication."""
+    from ...config import settings
     user_id = _require_user_id(request)
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        from ...services.mock_auth_service import MockAuthService
+        if not MockAgentData.get_agent_by_id(str(agent_id)):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        # Try mock store first; fall back to username in JWT claim (survives backend restarts)
+        user = MockAuthService.get_user_by_id(str(user_id))
+        if user:
+            author_username = user["username"]
+        else:
+            auth_header = request.headers.get("Authorization", "")
+            try:
+                payload = decode_access_token(auth_header.split(" ", 1)[1])
+                author_username = payload.get("username") or str(user_id)
+            except Exception:
+                author_username = str(user_id)
+        return MockAgentData.add_comment(str(agent_id), str(user_id), author_username, body.content.strip())
 
     # Verify agent exists
     agent_check = await db.execute(
@@ -418,3 +553,5 @@ async def create_comment(
         created_at=comment.created_at,
         author_username=comment.author.username or comment.author.email if comment.author else None,
     )
+
+

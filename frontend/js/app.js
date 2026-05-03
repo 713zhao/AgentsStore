@@ -128,7 +128,10 @@ async function signIn(identifier, password) {
         const response = await api.post("/auth/login", { identifier, password });
         localStorage.setItem("auth_token", response.token);
         localStorage.setItem("user_id", response.user_id);
-        state.currentUser = { id: response.user_id, username: response.username || identifier };
+        const username = response.username || identifier;
+        localStorage.setItem("auth_username", username);
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -152,7 +155,10 @@ async function signUp(email, password, username) {
         // Auto-login after registration
         localStorage.setItem("auth_token", response.token);
         localStorage.setItem("user_id", response.user_id);
-        state.currentUser = { id: response.user_id, username: response.username || username };
+        const resolvedUsername = response.username || username;
+        localStorage.setItem("auth_username", resolvedUsername);
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username: resolvedUsername, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username: resolvedUsername };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -175,6 +181,12 @@ async function signUp(email, password, username) {
 function signOut() {
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user_id");
+    localStorage.removeItem("auth_user");
+    localStorage.removeItem("auth_username");
+    sessionStorage.removeItem("auth_token");
+    sessionStorage.removeItem("user_id");
+    sessionStorage.removeItem("auth_user");
+    sessionStorage.removeItem("auth_username");
     state.currentUser = null;
     state.isAuthenticated = false;
     updateAuthUI();
@@ -215,6 +227,31 @@ function updateAuthUI() {
 // Navigation
 // ============================================================
 
+/**
+ * Returns the current user's username from the most reliable available source:
+ * state > localStorage auth_user > JWT token payload (decoded locally, no verify).
+ */
+function _getCurrentUsername() {
+    if (state.currentUser && state.currentUser.username) return state.currentUser.username;
+    // Most reliable flat key stored at login
+    const _direct = localStorage.getItem('auth_username') || sessionStorage.getItem('auth_username');
+    if (_direct) return _direct;
+    try {
+        const _au = JSON.parse(localStorage.getItem('auth_user') || sessionStorage.getItem('auth_user') || 'null');
+        if (_au && _au.username) return _au.username;
+    } catch (_) {}
+    try {
+        const _tok = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        if (_tok) {
+            const _b64 = _tok.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+            const _padded = _b64 + '=='.slice(0, (4 - _b64.length % 4) % 4);
+            const _payload = JSON.parse(atob(_padded));
+            if (_payload && _payload.username) return _payload.username;
+        }
+    } catch (_) {}
+    return '';
+}
+
 function navigateTo(page) {
     // Hide all pages
     document.querySelectorAll(".page").forEach((p) => p.classList.remove("active"));
@@ -241,6 +278,9 @@ function navigateTo(page) {
                 navigateTo("discoverPage");
                 return;
             }
+            // Pre-fill contributors with current user immediately
+            const _curUsername = _getCurrentUsername();
+            setContributors(_curUsername ? [_curUsername] : ['']);
         }
     }
 
@@ -696,6 +736,18 @@ async function submitComment(event) {
         }
         document.getElementById('commentContent').value = '';
         await loadComments(_commentsAgentId);
+        // Update the comment count button on the agent card immediately
+        const _card = document.querySelector(`[data-agent-id="${_commentsAgentId}"]`);
+        if (_card) {
+            const _btn = _card.querySelector('.comment-count-btn');
+            if (_btn) {
+                const _cur = parseInt(_btn.textContent.replace('💬', '').trim()) || 0;
+                _btn.textContent = `💬 ${_cur + 1}`;
+                _btn.setAttribute('aria-label', `${_cur + 1} comments`);
+            }
+        }
+        const _agentIdx = state.agents.findIndex(a => String(a.id) === String(_commentsAgentId));
+        if (_agentIdx !== -1) state.agents[_agentIdx].comment_count = (state.agents[_agentIdx].comment_count || 0) + 1;
     } catch (err) {
         showNotification('Failed to post comment: ' + err.message, 'error');
     }
@@ -705,19 +757,83 @@ async function submitComment(event) {
 // Agent Publishing
 // ============================================================
 
-/** Called when the user selects a file — sends it to /api/agents/analyze for LLM analysis */
+/** Show/hide the Analyze button whenever the agent file input changes */
+function onAgentFileChange(file) {
+    const btn = document.getElementById('analyzeBtn');
+    if (btn) btn.style.display = file ? 'inline-flex' : 'none';
+    // Reset analysis status when a new file is chosen
+    const statusEl = document.getElementById('analyzeStatus');
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.className = 'analyze-status'; }
+    document.getElementById('publishFormFields').style.display = 'none';
+}
+
+/** Add a new skill file row */
+function addSkillFileRow() {
+    const list = document.getElementById('skillFilesList');
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = `<input type="file" class="skill-file-input" accept=".md,.txt">
+        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
+    list.appendChild(row);
+}
+
+/** Add a new tool file row */
+function addToolFileRow() {
+    const list = document.getElementById('toolFilesList');
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = `<input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
+        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
+    list.appendChild(row);
+}
+
+/** Remove a file row; keep at least one empty row */
+function removeFileRow(btn) {
+    const list = btn.closest('div[id]') || btn.closest('.file-row').parentElement;
+    const row = btn.closest('.file-row');
+    if (list.querySelectorAll('.file-row').length > 1) {
+        row.remove();
+    } else {
+        row.querySelector('input').value = '';
+    }
+}
+
+/** Collect all attached skill files (non-empty inputs) */
+function _getSkillFiles() {
+    return Array.from(document.querySelectorAll('#skillFilesList .skill-file-input'))
+        .map(i => i.files && i.files[0]).filter(Boolean);
+}
+
+/** Collect all attached tool files (non-empty inputs) */
+function _getToolFiles() {
+    return Array.from(document.querySelectorAll('#toolFilesList .tool-file-input'))
+        .map(i => i.files && i.files[0]).filter(Boolean);
+}
+
+/** Called by the Analyze button — sends all files to /api/agents/analyze */
+async function triggerAnalysis() {
+    const agentFileInput = document.getElementById('agentFile');
+    const file = agentFileInput && agentFileInput.files && agentFileInput.files[0];
+    if (!file) { showNotification('Please select an agent file first.', 'error'); return; }
+    await analyzeAgentFile(file);
+}
+
+/** Sends agent + skill + tool files to /api/agents/analyze for LLM analysis */
 async function analyzeAgentFile(file) {
     const statusEl = document.getElementById('analyzeStatus');
     const fieldsEl = document.getElementById('publishFormFields');
+    const btnSpinner = document.getElementById('analyzeBtnSpinner');
 
-    // Show loading
     statusEl.style.display = 'block';
     statusEl.className = 'analyze-status analyzing';
-    statusEl.innerHTML = '<span class="analyze-spinner"></span> Analyzing file with AI…';
+    statusEl.innerHTML = '<span class="analyze-spinner"></span> Analyzing files with AI…';
     fieldsEl.style.display = 'none';
+    if (btnSpinner) btnSpinner.style.display = 'inline-block';
 
     const formData = new FormData();
     formData.append('agent_file', file);
+    _getSkillFiles().forEach(f => formData.append('skill_files', f));
+    _getToolFiles().forEach(f => formData.append('tool_files', f));
 
     const token = localStorage.getItem('auth_token');
     const headers = {};
@@ -725,51 +841,42 @@ async function analyzeAgentFile(file) {
 
     try {
         const response = await fetch(`${API_BASE_URL}/agents/analyze`, {
-            method: 'POST',
-            headers,
-            body: formData,
+            method: 'POST', headers, body: formData,
         });
-
-        if (!response.ok) {
-            const errText = await response.text();
-            throw new Error(errText || `HTTP ${response.status}`);
-        }
-
+        if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
         const data = await response.json();
 
-        // Auto-fill form fields — fall back to filename-derived name if LLM returned nothing
-        const fallbackName = file.name
-            .replace(/\.(md|zip)$/i, '')
-            .replace(/[-_]/g, ' ')
-            .replace(/\b\w/g, c => c.toUpperCase())
-            .substring(0, 80);
-        document.getElementById('agentName').value = data.name || fallbackName;
+        // Name: LLM > manual heading > filename
+        const _rawFallback = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+        const fallbackName = /agent$/i.test(_rawFallback) ? _rawFallback : (_rawFallback + ' Agent');
+        const _SKIP_NAMES = new Set(['role','instructions','overview','context','guidelines','background','description','prompt']);
+        let _llmName = (data.name || '').trim();
+        if (!_llmName || _SKIP_NAMES.has(_llmName.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) {
+            const _m = (data.manual || '').match(/^#\s+(.+)$/m);
+            if (_m) { const _c = _m[1].trim().substring(0,74); if (_c && !_SKIP_NAMES.has(_c.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) _llmName = _c; }
+        }
+        if (_llmName && !/agent$/i.test(_llmName)) _llmName = (_llmName + ' Agent').substring(0,80);
+        document.getElementById('agentName').value = _llmName || fallbackName;
         document.getElementById('agentDescription').value = data.description || '';
         const manualEl = document.getElementById('agentManual');
         if (manualEl) manualEl.value = data.manual || '';
         const catSelect = document.getElementById('agentCategory');
         if (data.category) catSelect.value = data.category;
 
-        // Auto-fill contributors — default to current user name if LLM found none
-        const defaultContributors =
-            Array.isArray(data.contributors) && data.contributors.length > 0
-                ? data.contributors
-                : (state.currentUser ? [state.currentUser.username || state.currentUser.email || ''] : []);
-        setContributors(defaultContributors);
+        // Contributors
+        const _curUser = _getCurrentUsername();
+        const _llmContribs = Array.isArray(data.contributors) ? data.contributors.filter(c => c && c !== _curUser) : [];
+        setContributors(_curUser ? [_curUser, ..._llmContribs] : (_llmContribs.length > 0 ? _llmContribs : ['']));
 
-        // Show validation warning if not a valid VS Code agent
         if (!data.is_valid_vscode_agent) {
             statusEl.className = 'analyze-status warning';
-            const reason = data.validation_message
-                ? ` Reason: ${data.validation_message}`
-                : '';
-            statusEl.innerHTML = `
-                <strong>⚠️ This file may not be a VS Code agent.</strong>${reason}
+            const reason = data.validation_message ? ` Reason: ${data.validation_message}` : '';
+            statusEl.innerHTML = `<strong>⚠️ This file may not be a VS Code agent.</strong>${reason}
                 <div style="margin-top:8px">
                     <button type="button" class="btn btn-sm btn-primary" onclick="confirmNonAgentPublish()">Publish Anyway</button>
                     <button type="button" class="btn btn-sm btn-ghost" onclick="resetPublishForm()">Choose Another File</button>
                 </div>`;
-            // Don't show form fields yet — wait for user confirmation
         } else {
             statusEl.className = 'analyze-status success';
             statusEl.innerHTML = '✓ Valid VS Code agent detected. Fields have been auto-filled — review and publish.';
@@ -778,17 +885,15 @@ async function analyzeAgentFile(file) {
     } catch (err) {
         console.error('Analyze failed:', err);
         statusEl.className = 'analyze-status error';
-        statusEl.innerHTML = `⚠️ Could not analyze file automatically. Please fill in the fields manually.`;
-        // Pre-fill name from filename as best-effort
-        const fallbackName = file.name
-            .replace(/\.(md|zip)$/i, '')
-            .replace(/[-_]/g, ' ')
-            .replace(/\b\w/g, c => c.toUpperCase())
-            .substring(0, 80);
+        statusEl.innerHTML = '⚠️ Could not analyze file automatically. Please fill in the fields manually.';
+        const _rawFb = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+        const _fb = /agent$/i.test(_rawFb) ? _rawFb : (_rawFb + ' Agent');
         const nameInput = document.getElementById('agentName');
-        if (nameInput && !nameInput.value) nameInput.value = fallbackName;
-        // Still reveal form so user can fill it in manually
+        if (nameInput && !nameInput.value) nameInput.value = _fb;
         fieldsEl.style.display = 'block';
+    } finally {
+        if (btnSpinner) btnSpinner.style.display = 'none';
     }
 }
 
@@ -800,10 +905,15 @@ function confirmNonAgentPublish() {
     document.getElementById('publishFormFields').style.display = 'block';
 }
 
-/** Reset the publish form so the user can pick a different file */
+/** Reset the publish form so the user can pick different files */
 function resetPublishForm() {
     document.getElementById('agentFile').value = '';
-    document.getElementById('analyzeStatus').style.display = 'none';
+    document.getElementById('analyzeBtn').style.display = 'none';
+    // Reset skill/tool lists to one empty row each
+    document.getElementById('skillFilesList').innerHTML = `<div class="file-row"><input type="file" class="skill-file-input" accept=".md,.txt"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
+    document.getElementById('toolFilesList').innerHTML = `<div class="file-row"><input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
+    const statusEl = document.getElementById('analyzeStatus');
+    if (statusEl) { statusEl.style.display = 'none'; statusEl.className = 'analyze-status'; }
     document.getElementById('publishFormFields').style.display = 'none';
     setContributors([]);
 }
@@ -833,7 +943,7 @@ function _appendContributorRow(value) {
     row.className = 'contributor-row';
     row.innerHTML = `
         <input type="text" name="contributors" class="contributor-input"
-               placeholder="Name, @github-username, or email"
+               placeholder="Name"
                value="${escapeHtml(value)}">
         <button type="button" class="btn-remove-contributor"
                 onclick="removeContributor(this)" title="Remove">×</button>
@@ -874,6 +984,11 @@ async function publishAgent(event) {
     }
     formData.append('agent_file', agentFileInput.files[0]);
 
+    // Skill files
+    _getSkillFiles().forEach(f => formData.append('skill_files', f));
+    // Tool files
+    _getToolFiles().forEach(f => formData.append('tool_files', f));
+
     // Required: name
     const name = (document.getElementById('agentName')?.value || '').trim();
     if (!name) {
@@ -905,9 +1020,7 @@ async function publishAgent(event) {
         await api.uploadFile('/agents', formData);
         showNotification('Agent published successfully!', 'success');
         document.getElementById('publishForm').reset();
-        document.getElementById('analyzeStatus').style.display = 'none';
-        document.getElementById('publishFormFields').style.display = 'none';
-        setContributors([]);
+        resetPublishForm();
         navigateTo('myAgentsPage');
     } catch (error) {
         showNotification('Failed to publish agent: ' + error.message, 'error');
@@ -1166,12 +1279,10 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     });
 
-    // Agent file upload — trigger LLM analysis on file select
+    // Agent file upload — show Analyze button on file select
     document.getElementById("agentFile")?.addEventListener("change", (e) => {
         const file = e.target.files && e.target.files[0];
-        if (file) {
-            analyzeAgentFile(file);
-        }
+        onAgentFileChange(file || null);
     });
 
     // Legacy search button (fallback if search.js not present)
@@ -1186,6 +1297,82 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     // Initialize auth UI
+    // One-time migration: write auth_username flat key if missing but auth_user has it
+    if (!localStorage.getItem('auth_username')) {
+        try {
+            const _migrate = JSON.parse(localStorage.getItem('auth_user') || 'null');
+            if (_migrate && _migrate.username) localStorage.setItem('auth_username', _migrate.username);
+        } catch (_) {}
+    }
+    // Restore auth state from storage before updating the UI
+    const _savedToken = localStorage.getItem("auth_token") || sessionStorage.getItem("auth_token");
+    const _savedUserId = localStorage.getItem("user_id") || sessionStorage.getItem("user_id");
+    if (_savedToken && _savedUserId) {
+        let _savedUsername = "";
+        let _tokenExpired = false;
+        // Priority 1: flat auth_username key (most reliable)
+        _savedUsername = localStorage.getItem("auth_username") || sessionStorage.getItem("auth_username") || "";
+        try {
+            const _authUser = JSON.parse(
+                localStorage.getItem("auth_user") || sessionStorage.getItem("auth_user") || "null"
+            );
+            if (!_savedUsername && _authUser && _authUser.username) _savedUsername = _authUser.username;
+            if (_authUser && _authUser.expiresAt && Date.now() > _authUser.expiresAt) _tokenExpired = true;
+        } catch (_) {}
+        // Priority 3: JWT payload decode (base64url with proper padding)
+        if (!_savedUsername) {
+            try {
+                const _b64 = _savedToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+                const _padded = _b64 + '=='.slice(0, (4 - _b64.length % 4) % 4);
+                const _pl = JSON.parse(atob(_padded));
+                if (_pl && _pl.username) _savedUsername = _pl.username;
+            } catch (_) {}
+        }
+        if (!_tokenExpired) {
+            state.isAuthenticated = true;
+            state.currentUser = { id: _savedUserId, username: _savedUsername };
+            // Background token validation — silently clears auth if token rejected
+            fetch(`${API_BASE_URL}/auth/me`, {
+                headers: { 'Authorization': `Bearer ${_savedToken}` }
+            }).then(r => {
+                if (!r.ok) {
+                    // Token invalid on backend — silently log out (no modal)
+                    ['auth_token','user_id','auth_user'].forEach(k => {
+                        localStorage.removeItem(k); sessionStorage.removeItem(k);
+                    });
+                    state.isAuthenticated = false;
+                    state.currentUser = null;
+                    updateAuthUI();
+                } else {
+                    r.json().then(user => {
+                        if (user && user.username && state.currentUser) {
+                            state.currentUser.username = user.username;
+                            // Persist username in both flat key and auth_user blob
+                            localStorage.setItem('auth_username', user.username);
+                            try {
+                                const _au = JSON.parse(localStorage.getItem('auth_user') || 'null');
+                                if (_au) { _au.username = user.username; localStorage.setItem('auth_user', JSON.stringify(_au)); }
+                            } catch (_) {}
+                            // If user is on publish page and contributor field is blank, fill it now
+                            if (state.currentPage === 'publishPage') {
+                                const _list = document.getElementById('contributorsList');
+                                if (_list) {
+                                    const _inputs = _list.querySelectorAll('.contributor-input');
+                                    const _hasValue = Array.from(_inputs).some(i => i.value.trim());
+                                    if (!_hasValue) setContributors([user.username]);
+                                }
+                            }
+                        }
+                    }).catch(() => {});
+                }
+            }).catch(() => {}); // backend unreachable — keep current state
+        } else {
+            // Expired locally — clean up
+            ['auth_token','user_id','auth_user'].forEach(k => {
+                localStorage.removeItem(k); sessionStorage.removeItem(k);
+            });
+        }
+    }
     updateAuthUI();
 
     // Back button on agent detail page

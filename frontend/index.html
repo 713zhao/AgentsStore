@@ -76,11 +76,13 @@
                 <div class="filters-bar">
                     <div class="filter-tabs" id="categoryTabs">
                         <button class="tab-btn active" data-category="">All</button>
-                        <button class="tab-btn" data-category="productivity">Productivity</button>
-                        <button class="tab-btn" data-category="debugging">Debugging</button>
-                        <button class="tab-btn" data-category="testing">Testing</button>
-                        <button class="tab-btn" data-category="formatting">Formatting</button>
-                        <button class="tab-btn" data-category="documentation">Documentation</button>
+                        <button class="tab-btn" data-category="requirements">Requirements</button>
+                        <button class="tab-btn" data-category="design">Design</button>
+                        <button class="tab-btn" data-category="implementation">Implementation</button>
+                        <button class="tab-btn" data-category="module-integration-test">Module / Integration Test</button>
+                        <button class="tab-btn" data-category="system-test">System Test</button>
+                        <button class="tab-btn" data-category="processes">Processes</button>
+                        <button class="tab-btn" data-category="others">Others</button>
                     </div>
                     <select id="sortFilter" class="sort-select">
                         <option value="newest">Most Recent</option>
@@ -92,11 +94,13 @@
                 <!-- Hidden select kept for filters.js compatibility -->
                 <select id="categoryFilter" style="display:none">
                     <option value="">All Categories</option>
-                    <option value="productivity">Productivity</option>
-                    <option value="debugging">Debugging</option>
-                    <option value="testing">Testing</option>
-                    <option value="formatting">Formatting</option>
-                    <option value="documentation">Documentation</option>
+                    <option value="requirements">Requirements</option>
+                    <option value="design">Design</option>
+                    <option value="implementation">Implementation</option>
+                    <option value="module-integration-test">Module / Integration Test</option>
+                    <option value="system-test">System Test</option>
+                    <option value="processes">Processes</option>
+                    <option value="others">Others</option>
                 </select>
 
                 <div class="agents-grid" id="agentsGrid"></div>
@@ -130,11 +134,41 @@
             </div>
             <div class="form-card">
                 <form id="publishForm" onsubmit="publishAgent(event)">
-                    <!-- Step 1: Upload file first -->
+                    <!-- Step 1: Upload files -->
                     <div class="form-group">
-                        <label for="agentFile">Agent File (.md or .zip) *</label>
-                        <input type="file" id="agentFile" name="agentFile" accept=".md,.zip" required>
-                        <small style="color:var(--text-muted);font-size:0.78rem;margin-top:4px;display:block">Upload your .instructions.md, .prompt.md, .agent.md or a .zip containing agent files</small>
+                        <label style="font-weight:600">Agent File <span style="color:#c0392b">*</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
+                        <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-weight:600">Skill Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">One or more <code>.skill.md</code> / <code>.skills.md</code> files referenced in the agent</small>
+                        <div id="skillFilesList">
+                            <div class="file-row">
+                                <input type="file" class="skill-file-input" accept=".md,.txt">
+                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addSkillFileRow()" style="margin-top:4px">+ Add Skill File</button>
+                    </div>
+
+                    <div class="form-group">
+                        <label style="font-weight:600">Tool Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Supporting scripts, e.g. <code>.py</code>, <code>.bat</code>, <code>.sh</code> files used by the agent</small>
+                        <div id="toolFilesList">
+                            <div class="file-row">
+                                <input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
+                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addToolFileRow()" style="margin-top:4px">+ Add Tool File</button>
+                    </div>
+
+                    <div style="margin-bottom:1rem">
+                        <button type="button" class="btn btn-secondary" id="analyzeBtn" onclick="triggerAnalysis()" style="display:none">
+                            <span class="analyze-spinner" id="analyzeBtnSpinner" style="display:none"></span> Analyze with AI
+                        </button>
                     </div>
 
                     <!-- Analysis status area -->
@@ -173,7 +207,7 @@
                             <label>Contributors <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional — people who contributed to this agent)</span></label>
                             <div id="contributorsList">
                                 <div class="contributor-row">
-                                    <input type="text" name="contributors" class="contributor-input" placeholder="Name, @github-username, or email">
+                                    <input type="text" name="contributors" class="contributor-input" placeholder="Name">
                                     <button type="button" class="btn-remove-contributor" onclick="removeContributor(this)" title="Remove">×</button>
                                 </div>
                             </div>
