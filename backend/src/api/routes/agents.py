@@ -8,10 +8,13 @@ DELETE /api/agents/{agent_id} - soft-delete agent (T073)
 """
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
-
+import io
 import json as _json
+import zipfile
+from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 
@@ -152,6 +155,112 @@ async def list_my_agents(
 
 
 @router.get("/{agent_id}", response_model=AgentDetailResponse)
+async def get_agent(
+    agent_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return full agent detail including version history and author info.
+    """
+    from ...config import settings
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        return agent
+
+    svc = AgentService(db)
+    agent = await svc.get_agent_by_id(agent_id)
+    if not agent:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Agent not found",
+        )
+    return agent
+
+
+@router.get("/{agent_id}/download")
+async def download_agent(
+    agent_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Download agent as ZIP with proper folder structure.
+    Structure:
+      agent-name.md           -> extract to %USERPROFILE%\.copilot\agents\
+      tools/                  -> extract to %USERPROFILE%\.copilot\tools\
+    """
+    from ...config import settings
+    
+    # Get agent
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+    else:
+        svc = AgentService(db)
+        agent = await svc.get_agent_by_id(agent_id)
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+
+    # Create ZIP in memory
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        # Add agent.md
+        agent_filename = f"{agent['slug']}.agent.md" if isinstance(agent, dict) else f"{agent.slug}.agent.md"
+        agent_content = agent.get("manual") if isinstance(agent, dict) else (agent.manual or "")
+        zf.writestr(f"agents/{agent_filename}", agent_content)
+
+        # Add any attached tool files (metadata only — we don't have actual file contents)
+        # For now, add an instruction file
+        attached = agent.get("attached_files") if isinstance(agent, dict) else (agent.attached_files or "[]")
+        if isinstance(attached, str):
+            try:
+                attached_list = _json.loads(attached)
+            except:
+                attached_list = []
+        else:
+            attached_list = attached or []
+        
+        tool_files = [f for f in attached_list if f.get("type") == "tool"]
+        if tool_files:
+            tool_info = "# Tool Files Reference\n\n"
+            for tool in tool_files:
+                tool_info += f"- **{tool.get('name', 'unknown')}** → place in `.copilot/tools/{tool.get('name', '')}`\n"
+            zf.writestr("tools/README.txt", tool_info)
+
+        # Add installation instructions
+        agent_name = agent.get("name") if isinstance(agent, dict) else agent.name
+        instruction = f"""Installation Instructions for {agent_name}
+
+1. Extract this ZIP file to any temporary location
+
+2. Copy the agent file:
+   - Move 'agents/{agent_filename}' to: %USERPROFILE%\.copilot\agents\
+
+3. Copy tool files (if any):
+   - Move any files from 'tools/' folder to: %USERPROFILE%\.copilot\tools\
+
+4. Restart VS Code
+
+The agent will now be available in your Copilot customizations.
+"""
+        zf.writestr("INSTALL.txt", instruction)
+
+    zip_buffer.seek(0)
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    filename = f"{agent['slug'] if isinstance(agent, dict) else agent.slug}-{timestamp}.zip"
+    
+    return StreamingResponse(
+        iter([zip_buffer.getvalue()]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f"attachment; filename={filename}"}
+    )
+
+
+@router.get("/{agent_id}")
 async def get_agent(
     agent_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
