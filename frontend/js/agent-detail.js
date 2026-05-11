@@ -8,7 +8,9 @@
 (function (window) {
     'use strict';
 
-    const API_BASE = '/api';
+    const API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+        ? 'http://localhost:8001/api'
+        : '/api';
 
     /** Extract a URL query parameter by name. */
     function _getParam(name) {
@@ -186,8 +188,12 @@
             installBtn.setAttribute('data-agent-id', _esc(agent.id || ''));
             installBtn.setAttribute('data-agent-name', _esc(agent.name || ''));
             installBtn.addEventListener('click', function () {
+                console.log('Install button clicked for agent:', agent.name, 'ID:', agent.id);
                 if (window.InstallModal && window.InstallModal.open) {
+                    console.log('Opening install modal...');
                     window.InstallModal.open(agent.id, agent.name);
+                } else {
+                    console.error('InstallModal not available. window.InstallModal:', window.InstallModal);
                 }
             });
         }

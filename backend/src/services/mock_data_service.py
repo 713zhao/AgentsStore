@@ -15,6 +15,7 @@ _DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "data")
 _AGENTS_FILE = os.path.join(_DATA_DIR, "mock_agents.json")
 _COMMENTS_FILE = os.path.join(_DATA_DIR, "mock_comments.json")
 _LIKES_FILE = os.path.join(_DATA_DIR, "mock_likes.json")
+_COLLECTIONS_FILE = os.path.join(_DATA_DIR, "mock_collections.json")
 
 
 def _ensure_data_dir():
@@ -94,6 +95,9 @@ _comments: Dict[str, List[dict]] = {
 
 _raw_likes = _load_json(_LIKES_FILE, {})
 _likes: Dict[str, set] = {k: set(v) for k, v in _raw_likes.items()}
+
+_raw_collections = _load_json(_COLLECTIONS_FILE, {})
+_collections: Dict[str, set] = {k: set(v) for k, v in _raw_collections.items()}
 
 
 def _save_all():
@@ -274,4 +278,33 @@ class MockAgentData:
         _save_json(_AGENTS_FILE, _agents)
         _save_json(_COMMENTS_FILE, _comments)
         return comment
+
+    @staticmethod
+    def add_to_collection(user_id: str, agent_id: str) -> bool:
+        """Add agent to user's collection. Returns True if added (or already exists)."""
+        user_key = str(user_id)
+        agent_key = str(agent_id)
+        if user_key not in _collections:
+            _collections[user_key] = set()
+        _collections[user_key].add(agent_key)
+        _save_json(_COLLECTIONS_FILE, {k: list(v) for k, v in _collections.items()})
+        return True
+
+    @staticmethod
+    def get_user_collection(user_id: str) -> List[dict]:
+        """Return all agents in user's collection."""
+        user_key = str(user_id)
+        agent_ids = _collections.get(user_key, set())
+        agents = []
+        for agent_id in agent_ids:
+            if agent_id in _agents and _agents[agent_id]["is_active"]:
+                agents.append(_agents[agent_id])
+        return agents
+
+    @staticmethod
+    def is_in_collection(user_id: str, agent_id: str) -> bool:
+        """Check if an agent is in user's collection."""
+        user_key = str(user_id)
+        agent_key = str(agent_id)
+        return agent_key in _collections.get(user_key, set())
 

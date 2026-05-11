@@ -13,9 +13,11 @@ const _AUTH_USER_KEY  = "auth_user";
 const _SESSION_WARN_MINUTES = 30;
 
 // Detect backend URL the same way app.js does
-const _API_BASE = window.location.hostname === "localhost"
-    ? "http://localhost:8000/api"
+const _API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+    ? "http://localhost:8001/api"
     : "/api";
+
+console.log("[Auth] API Base URL:", _API_BASE);
 
 // ─── Token Storage ───────────────────────────────────────────────────────────
 
@@ -26,6 +28,7 @@ function saveAuth(token, userId, username, expiresIn, remember) {
     storage.setItem(_AUTH_USER_KEY, JSON.stringify({ userId, username, expiresAt }));
     // Keep app.js compatible keys
     storage.setItem("user_id", userId);
+    storage.setItem("auth_username", username);
 }
 
 function getToken() {
@@ -52,19 +55,23 @@ function clearAuth() {
         s.removeItem(_AUTH_USER_KEY);
         s.removeItem("auth_token");
         s.removeItem("user_id");
+        s.removeItem("auth_username");
     });
 }
 
 // ─── API helpers ─────────────────────────────────────────────────────────────
 
 async function _apiPost(endpoint, body) {
-    const res = await fetch(`${_API_BASE}${endpoint}`, {
+    const url = `${_API_BASE}${endpoint}`;
+    console.log("[Auth] POST request to:", url);
+    const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+        console.error("[Auth] Request failed:", res.status, data);
         const err = new Error(data.detail || data.error || `Request failed: ${res.status}`);
         err.status = res.status;
         err.detail = data.detail;
@@ -314,7 +321,7 @@ function _initLoginPage() {
         _setBusy("submitBtn", true, "Sign In");
         try {
             await authLogin(identifier, password, remember);
-            window.location.href = "/";
+            window.location.href = "/pages/manager.html";
         } catch (err) {
             if (err.status === 404 && err.detail === "USER_NOT_FOUND") {
                 const isEmail   = identifier.includes("@");
@@ -372,10 +379,57 @@ function _initLoginPage() {
     }
 }
 
+// ─── Nav Bar Init (runs on every page that has #authNavBtn / #managerLink) ───
+
+function _initNavBar() {
+    const authNavBtn  = document.getElementById('authNavBtn');
+    const managerLink = document.getElementById('managerLink');
+    if (!authNavBtn && !managerLink) return;
+
+    const loggedIn = isAuthenticated();
+    const user     = getAuthUser();
+    const username = (user && user.username) ? user.username : '';
+    const initial  = username ? username[0].toUpperCase() : '?';
+
+    if (authNavBtn) {
+        if (loggedIn) {
+            authNavBtn.innerHTML = `<span class="user-avatar" title="${_escHtml(username)}">${initial}</span>`;
+            authNavBtn.onclick = (e) => { e.preventDefault(); clearAuth(); window.location.href = '/pages/login.html'; };
+        } else {
+            authNavBtn.textContent = 'Sign In';
+            authNavBtn.onclick = (e) => { e.preventDefault(); window.location.href = '/pages/login.html'; };
+        }
+    }
+    if (managerLink) {
+        managerLink.style.display = loggedIn ? 'inline' : 'none';
+    }
+}
+
+function _escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ─── Public AuthService (consumed by agent-list.js and other modules) ────────
+
+window.AuthService = {
+    getToken,
+    getAuthUser,
+    isAuthenticated,
+    clearAuth,
+    saveAuth,
+    authLogin,
+    authRegister,
+    authLogout,
+};
+
 // Auto-initialize when DOM is ready
 if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", _initLoginPage);
+    document.addEventListener("DOMContentLoaded", () => {
+        _initNavBar();
+        _initLoginPage();
+    });
 } else {
+    _initNavBar();
     _initLoginPage();
 }
 

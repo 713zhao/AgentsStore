@@ -4,10 +4,22 @@ Reads configuration from config.yaml
 """
 import os
 import yaml
-import openai
-import numpy as np
 from pathlib import Path
 from typing import Optional, Union, List, Tuple, Any
+
+try:
+    import numpy as np
+    HAS_NUMPY = True
+except ImportError:
+    HAS_NUMPY = False
+    np = None
+
+try:
+    import openai
+    HAS_OPENAI = True
+except ImportError:
+    HAS_OPENAI = False
+    openai = None
 
 # Load configuration from config/config.yaml
 config_path = Path(__file__).parent.parent.parent / "config" / "config.yaml"
@@ -23,12 +35,15 @@ EMBEDDING_MODEL = vio_config.get('embedding_model', 'amazon.titan-embed-text-v2:
 PRIMARY_MODEL = vio_config.get('primary_model', 'Claude 4.5 Sonnet')
 FALLBACK_MODEL = vio_config.get('fallback_model', 'Claude 3.5 Sonnet')
 
-# Initialize OpenAI client with VIO configuration
-client = openai.AsyncOpenAI(
-    api_key=API_TOKEN,
-    base_url=BASE_URL,
-    default_headers=HEADERS
-)
+# Initialize OpenAI client with VIO configuration only if openai is available
+if HAS_OPENAI:
+    client = openai.AsyncOpenAI(
+        api_key=API_TOKEN,
+        base_url=BASE_URL,
+        default_headers=HEADERS
+    )
+else:
+    client = None
 
 # Global variable to store available models
 models_list = []

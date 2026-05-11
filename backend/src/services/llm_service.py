@@ -5,7 +5,13 @@ Uses VIO API with Claude 4.5 Sonnet and Claude 3.5 Sonnet fallback on RateLimitE
 import json
 import re
 from typing import List, Optional
-import openai
+
+try:
+    import openai
+    HAS_OPENAI = True
+except ImportError:
+    HAS_OPENAI = False
+    openai = None
 
 from ..logging_config import logger
 from ..external import vio_client

@@ -6,7 +6,11 @@
 (function () {
     'use strict';
 
-    const API_BASE = '/api/agents';
+    console.log('[Agent List] Module loaded');
+
+    const API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+        ? 'http://localhost:8001/api/agents'
+        : '/api/agents';
 
     // -------------------------------------------------------------------------
     // Public API
@@ -18,68 +22,135 @@
     // -------------------------------------------------------------------------
     // Boot
     // -------------------------------------------------------------------------
+    console.log('[Agent List] Setting up DOMContentLoaded listener');
     document.addEventListener('DOMContentLoaded', async () => {
-        await _checkAuth();
-        await _loadEditDialog();
-        await loadAgents();
+        try {
+            console.log('[Agent List] DOMContentLoaded fired');
+            await _checkAuth();
+            console.log('[Agent List] Auth check complete');
+            await _loadEditDialog();
+            console.log('[Agent List] Edit dialog loaded');
+            await loadAgents();
+            console.log('[Agent List] Agents loaded');
+            _wireUpInstallAllButton();
+            console.log('[Agent List] Install button wired');
+        } catch (err) {
+            console.error('[Agent List] ERROR in DOMContentLoaded:', err);
+        }
     });
+
+    function _wireUpInstallAllButton() {
+        const installAllBtn = document.getElementById('installAllBtn');
+        if (installAllBtn) {
+            installAllBtn.addEventListener('click', _handleInstallAll);
+        }
+    }
 
     // -------------------------------------------------------------------------
     // Auth gate
     // -------------------------------------------------------------------------
     async function _checkAuth() {
+        console.log('[Agent List] _checkAuth starting');
         const managerView = document.getElementById('managerView');
         const authRequired = document.getElementById('authRequired');
 
+        console.log('[Agent List] Elements found:', { managerView: !!managerView, authRequired: !!authRequired });
+
         const token = window.AuthService && AuthService.getToken ? AuthService.getToken() : _readTokenFromStorage();
+        console.log('[Agent List] Token found:', !!token);
         if (!token) {
+            console.log('[Agent List] No token - showing auth required and hiding manager view');
             if (managerView) managerView.style.display = 'none';
             if (authRequired) authRequired.style.display = 'block';
             return;
         }
 
-        // Update nav
-        const authNavBtn = document.getElementById('authNavBtn');
-        if (authNavBtn) {
-            authNavBtn.textContent = 'Sign Out';
-            authNavBtn.addEventListener('click', (e) => {
-                e.preventDefault();
-                localStorage.removeItem('auth_token');
-                window.location.href = '/pages/login.html';
-            });
-        }
+        console.log('[Agent List] Token valid - showing manager view');
+        // Explicitly show the manager view (defensive — it has no display:none in HTML)
+        if (managerView) managerView.style.display = 'block';
+        if (authRequired) authRequired.style.display = 'none';
+        // Note: #authNavBtn sign-out handling is now done in auth.js _initNavBar()
     }
 
     function _readTokenFromStorage() {
-        return localStorage.getItem('auth_token') || null;
+        // Check both localStorage (Remember me) and sessionStorage (session-only login)
+        return localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token') || null;
     }
 
     // -------------------------------------------------------------------------
     // Load agents
     // -------------------------------------------------------------------------
     async function loadAgents() {
+        console.log('[My Agents] loadAgents() called');
         const token = _readTokenFromStorage();
-        if (!token) return;
+        console.log('[My Agents] Token check:', !!token);
+        if (!token) {
+            console.log('[My Agents] No token, returning');
+            return;
+        }
 
         const tbody = document.getElementById('agentTableBody');
-        if (!tbody) return;
+        console.log('[My Agents] tbody element found:', !!tbody);
+        if (!tbody) {
+            console.log('[My Agents] ERROR: agentTableBody element not found!');
+            return;
+        }
 
         tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:1.5rem;color:#888;">Loading…</td></tr>';
 
         try {
-            const response = await fetch(`${API_BASE}?author=me&limit=100`, {
-                headers: { 'Authorization': `Bearer ${token}` },
+            console.log('[My Agents] Loading from endpoints:', {
+                me: `${API_BASE}/me?page=1&limit=100`,
+                collection: `${API_BASE}/collection/my-agents?page=1&limit=100`
             });
 
-            if (!response.ok) {
+            // Load both authored agents and added agents (collection)
+            const [authoredResponse, collectionResponse] = await Promise.all([
+                fetch(`${API_BASE}/me?page=1&limit=100`, {
+                    headers: { 'Authorization': `Bearer ${token}` },
+                }),
+                fetch(`${API_BASE}/collection/my-agents?page=1&limit=100`, {
+                    headers: { 'Authorization': `Bearer ${token}` },
+                })
+            ]);
+
+            console.log('[My Agents] Response statuses:', {
+                me: authoredResponse.status,
+                collection: collectionResponse.status
+            });
+
+            if (!authoredResponse.ok && !collectionResponse.ok) {
+                console.log('[My Agents] Both endpoints failed');
                 _renderTableError(tbody, 'Failed to load agents.');
                 return;
             }
 
-            const data = await response.json();
-            const agents = data.agents || [];
+            // Combine authored and collection agents
+            let agents = [];
+            if (authoredResponse.ok) {
+                const data = await authoredResponse.json();
+                agents = agents.concat(data.agents || []);
+                console.log('[My Agents] Authored agents:', agents.length);
+            } else {
+                console.log('[My Agents] Authored endpoint failed:', authoredResponse.status);
+            }
+            
+            if (collectionResponse.ok) {
+                const data = await collectionResponse.json();
+                console.log('[My Agents] Collection response:', data);
+                // Filter out duplicates (agents that are already in authored list)
+                const authoredIds = new Set(agents.map(a => a.id));
+                const newAgents = (data.agents || []).filter(a => !authoredIds.has(a.id));
+                agents = agents.concat(newAgents);
+                console.log('[My Agents] Total after combining:', agents.length);
+            } else {
+                console.log('[My Agents] Collection endpoint failed:', collectionResponse.status);
+            }
+
+            console.log('[My Agents] Rendering', agents.length, 'agents');
             _renderTable(tbody, agents);
-        } catch {
+        } catch (error) {
+            console.error('[My Agents] Error loading agents:', error);
             _renderTableError(tbody, 'Network error. Could not load agents.');
         }
     }
@@ -92,7 +163,16 @@
                         No agents yet. Click <strong>Upload Agent</strong> to add one.
                     </td>
                 </tr>`;
+            // Hide "Install All" button when no agents
+            const installAllBtn = document.getElementById('installAllBtn');
+            if (installAllBtn) installAllBtn.style.display = 'none';
             return;
+        }
+
+        // Show "Install All" button when agents exist
+        const installAllBtn = document.getElementById('installAllBtn');
+        if (installAllBtn && agents.length > 0) {
+            installAllBtn.style.display = 'block';
         }
 
         tbody.innerHTML = '';
@@ -269,6 +349,55 @@
             }
         } catch {
             _notify('Network error. Could not delete agent.', 'error');
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Install All
+    // -------------------------------------------------------------------------
+    async function _handleInstallAll() {
+        const token = _readTokenFromStorage();
+        if (!token) {
+            _notify('Please sign in to download your agents.', 'error');
+            return;
+        }
+
+        const btn = document.getElementById('installAllBtn');
+        _setButtonState(btn, true, 'Downloading…');
+
+        try {
+            const response = await fetch(`${API_BASE}/batch-download/zip`, {
+                headers: { 'Authorization': `Bearer ${token}` },
+            });
+
+            if (!response.ok) {
+                if (response.status === 204) {
+                    _notify('No agents to download.', 'error');
+                } else {
+                    const err = await response.json().catch(() => ({}));
+                    _notify(err.detail || 'Download failed.', 'error');
+                }
+                return;
+            }
+
+            // Trigger download
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = response.headers.get('content-disposition')
+                ?.split('filename="')[1]?.split('"')[0]
+                || 'My-Agents.zip';
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+
+            _notify('✓ Batch download complete! Extract the ZIP and run install-all.vbs to install all agents.', 'success');
+        } catch (err) {
+            _notify(`Network error: ${err.message}`, 'error');
+        } finally {
+            _setButtonState(btn, false, '📥 Install All');
         }
     }
 

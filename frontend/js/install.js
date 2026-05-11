@@ -10,7 +10,10 @@
 (function (window) {
     'use strict';
 
-    var API_BASE = '/api';
+    // Detect API base URL: on localhost, point to backend port 8001; otherwise use relative /api
+    var API_BASE = window.location.hostname === "localhost"
+        ? "http://localhost:8001/api"
+        : "/api";
 
     /**
      * Trigger an installation by downloading the agent ZIP.
@@ -20,19 +23,26 @@
      * @returns {Promise<{agent_id: string, download_filename: string, message: string}>}
      */
     function triggerInstall(agentId, scope) {
+        console.log('triggerInstall called with agentId:', agentId, 'scope:', scope);
         var token = localStorage.getItem('auth_token');
-        if (!token) {
-            return Promise.reject(new Error('You must be signed in to install agents.'));
-        }
+        console.log('Auth token available:', !!token);
 
         var url = API_BASE + '/agents/' + encodeURIComponent(agentId) + '/download';
+        console.log('Download URL:', url);
+
+        var headers = {
+            'Accept': 'application/zip',
+        };
+        // Include auth token if available (but don't require it)
+        if (token) {
+            headers['Authorization'] = 'Bearer ' + token;
+        }
 
         return fetch(url, {
             method: 'GET',
-            headers: {
-                'Authorization': 'Bearer ' + token,
-            },
+            headers: headers,
         }).then(function (res) {
+            console.log('Response status:', res.status);
             if (res.status === 401) {
                 return Promise.reject(new Error('Session expired. Please sign in again.'));
             }
@@ -41,31 +51,39 @@
             }
             if (!res.ok) {
                 return res.text().catch(function () { return 'Unknown error'; }).then(function (body) {
+                    console.error('Fetch error response:', body);
                     throw new Error(body || ('Request failed: ' + res.status));
                 });
             }
             // Get filename from Content-Disposition header
             var contentDisposition = res.headers.get('content-disposition');
+            console.log('Content-Disposition header:', contentDisposition);
             var filename = 'agent.zip';
             if (contentDisposition) {
                 var matches = /filename="?([^"]+)"?/.exec(contentDisposition);
                 if (matches && matches[1]) {
                     filename = matches[1];
+                    console.log('Extracted filename:', filename);
                 }
             }
             return res.blob().then(function (blob) {
+                console.log('Blob created, size:', blob.size);
                 return { blob: blob, filename: filename };
             });
         }).then(function (result) {
+            console.log('Blob received, size:', result.blob.size, 'filename:', result.filename);
             // Trigger browser download
             var url = window.URL.createObjectURL(result.blob);
+            console.log('Object URL created:', url);
             var a = document.createElement('a');
             a.href = url;
             a.download = result.filename;
             document.body.appendChild(a);
+            console.log('Triggering download click...');
             a.click();
             window.URL.revokeObjectURL(url);
             document.body.removeChild(a);
+            console.log('Download triggered');
 
             // Return result for modal feedback
             return {
@@ -73,6 +91,9 @@
                 download_filename: result.filename,
                 message: 'Download started. Extract to your .copilot folder.'
             };
+        }).catch(function (err) {
+            console.error('Install error:', err);
+            throw err;
         });
     }
 

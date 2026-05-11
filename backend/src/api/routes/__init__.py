@@ -23,30 +23,35 @@ def include_routes():
     try:
         from .test import router as test_routes
         api_router.include_router(test_routes, prefix="/test", tags=["Test"])
+        print("[Routes] ✓ Test routes registered")
     except ImportError as e:
-        print(f"Failed to import test routes: {e}")
-        pass
+        print(f"[Routes] ✗ Failed to import test routes: {e}")
     
-    # Import route modules (will be created in Phase 3-5)
+    # Import auth routes
     try:
         from .auth import router as auth_routes
         api_router.include_router(auth_routes, prefix="/auth", tags=["Authentication"])
-    except ImportError as e:
-        print(f"Failed to import auth routes: {e}")
-        pass  # Route not implemented yet
+        print("[Routes] ✓ Auth routes registered")
+    except Exception as e:
+        print(f"[Routes] ✗ Failed to import auth routes: {e}")
+        import traceback
+        traceback.print_exc()
 
+    # Import agents routes
     try:
         from .agents import router as agents_routes
         api_router.include_router(agents_routes, prefix="/agents", tags=["Agents"])
+        print("[Routes] ✓ Agents routes registered")
     except ImportError as e:
-        print(f"Failed to import agents routes: {e}")
-        pass
+        print(f"[Routes] ✗ Failed to import agents routes: {e}")
 
+    # Import users routes
     try:
         from .users import router as users_routes
         api_router.include_router(users_routes, prefix="/users", tags=["Users"])
-    except ImportError:
-        pass
+        print("[Routes] ✓ Users routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import users routes: {e}")
 
     try:
         from .installation import router as install_routes

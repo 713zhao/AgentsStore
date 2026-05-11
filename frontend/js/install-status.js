@@ -10,7 +10,9 @@
 (function (window) {
     'use strict';
 
-    var API_BASE = '/api';
+    var API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+        ? 'http://localhost:8001/api'
+        : '/api';
     var POLL_INTERVAL_MS = 2000;
     var MAX_POLLS = 60;  // stop after 2 minutes to avoid runaway polling
 

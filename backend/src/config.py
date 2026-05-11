@@ -9,13 +9,13 @@ class Settings(BaseSettings):
     """Application settings from environment variables"""
 
     # Storage backend: "json" (default, no DB), "sqlite" (file-based), "postgresql" (production)
-    storage_backend: str = "json"
+    storage_backend: str = "sqlite"
 
     # Database
     database_url: str = "postgresql+psycopg://user:password@localhost:5432/agents_manager"
 
     # SQLite — used when storage_backend = "sqlite"
-    sqlite_path: str = "./data/agents.db"
+    sqlite_path: str = "./backend/data/agents.db"
     
     # Redis
     redis_url: str = "redis://localhost:6379"

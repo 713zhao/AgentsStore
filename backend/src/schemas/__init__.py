@@ -5,7 +5,7 @@ import json
 import uuid
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 import re
 
 
@@ -14,7 +14,7 @@ import re
 # =============================================================================
 
 class UserRegisterRequest(BaseModel):
-    email: EmailStr
+    email: str  # Use str instead of EmailStr to avoid email-validator dependency
     password: str = Field(min_length=8, max_length=128)
     username: Optional[str] = Field(default=None, max_length=100)
 
@@ -127,7 +127,7 @@ class AgentResponse(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
-    author: UserPublicResponse
+    author: Optional[UserPublicResponse] = None
 
     @field_validator("contributors", mode="before")
     @classmethod
@@ -225,7 +225,7 @@ class LikeResponse(BaseModel):
 
 
 class ShareRequest(BaseModel):
-    recipient_email: EmailStr
+    recipient_email: str  # Use str instead of EmailStr to avoid email-validator dependency
     message: Optional[str] = Field(default=None, max_length=1000)
 
 

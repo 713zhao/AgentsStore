@@ -32,16 +32,26 @@
         if (_loaded) return Promise.resolve();
         return fetch(MODAL_COMPONENT)
             .then(function (res) {
-                if (!res.ok) throw new Error('Failed to load install modal component');
+                if (!res.ok) {
+                    console.error('Failed to load install modal component: ' + res.status + ' ' + res.statusText);
+                    throw new Error('Failed to load install modal component: HTTP ' + res.status);
+                }
                 return res.text();
             })
             .then(function (html) {
                 var container = document.getElementById('installModalContainer');
-                if (container) {
-                    container.innerHTML = html;
-                    _bindEvents();
-                    _loaded = true;
+                if (!container) {
+                    console.error('installModalContainer not found in DOM');
+                    throw new Error('installModalContainer not found');
                 }
+                container.innerHTML = html;
+                _bindEvents();
+                _loaded = true;
+                console.log('Install modal component loaded successfully');
+            })
+            .catch(function (err) {
+                console.error('Error loading install modal:', err.message);
+                throw err;
             });
     }
 
@@ -111,16 +121,18 @@
         if (window.Install && window.Install.triggerInstall) {
             window.Install.triggerInstall(agentId, 'global')
                 .then(function (result) {
+                    console.log('Install success:', result);
                     _showProgress(true, 100, 'Download complete!');
-                    var instructions = '<span class="success-msg"><strong>Download started!</strong></span>' +
-                        '<p>Your agent package has been downloaded.</p>' +
-                        '<p><strong>Next steps:</strong></p>' +
+                    var instructions = '<span class="success-msg"><strong>✓ Installation script ready!</strong></span>' +
+                        '<p>Your one-click installation file has been downloaded.</p>' +
+                        '<p><strong>Installation (one click!):</strong></p>' +
                         '<ul style="text-align: left; margin: 10px 0;">' +
-                        '<li>Extract the ZIP file</li>' +
-                        '<li>Move <code>agents/</code> folder to <code>%USERPROFILE%\\.copilot\\agents\\</code></li>' +
-                        '<li>Move <code>tools/</code> folder to <code>%USERPROFILE%\\.copilot\\tools\\</code></li>' +
-                        '<li>Reload VS Code to see the agent</li>' +
-                        '</ul>';
+                        '<li><strong>Find</strong> the <code style="background:#f0f0f0;padding:2px 6px;border-radius:3px;color:#000">Install-*.vbs</code> file in your Downloads folder</li>' +
+                        '<li><strong>Double-click</strong> it to run (that\'s it!)</li>' +
+                        '<li><strong>Click OK</strong> on the success message</li>' +
+                        '<li><strong>Restart VS Code</strong> to load the new agent</li>' +
+                        '</ul>' +
+                        '<p style="font-size:0.9em;color:#666;margin-top:10px">No PowerShell prompts, no execution policies to configure. The script automatically creates the .copilot/agents folder and installs your agent.</p>';
                     setTimeout(function () {
                         _showProgress(false);
                         _showResult(instructions);
@@ -132,11 +144,13 @@
                     }, 500);
                 })
                 .catch(function (err) {
+                    console.error('Install failed:', err);
                     _showProgress(false);
                     _showResult('<span class="error-msg"><strong>Download failed:</strong> ' + _esc(err.message) + '</span>');
                     if (submitBtn) submitBtn.disabled = false;
                 });
         } else {
+            console.error('Install module not available. window.Install:', window.Install);
             _showProgress(false);
             _showResult('<span class="error-msg">Install module not loaded.</span>');
             if (submitBtn) submitBtn.disabled = false;

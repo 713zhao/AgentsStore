@@ -11,12 +11,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFil
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
-import io
 import json as _json
-import zipfile
 from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
+import io
+import zipfile
 
 from ...database import get_db
 from ...models import Agent, AgentComment
@@ -154,6 +154,66 @@ async def list_my_agents(
     return AgentListResponse(agents=list(agents), total=total, page=page, limit=limit)
 
 
+@router.get("/collection/my-agents", response_model=AgentListResponse)
+async def get_user_collection(
+    request: Request,
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return agents that the currently authenticated user has added to their collection.
+    This includes agents from other authors that they've explicitly added.
+    """
+    from ...config import settings
+    user_id = _require_user_id(request)
+    limit = min(limit, 100)
+    offset = (page - 1) * limit
+
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agents = MockAgentData.get_user_collection(str(user_id))
+        total = len(agents)
+        paginated = agents[offset:offset + limit]
+        return AgentListResponse(agents=paginated, total=total, page=page, limit=limit)
+
+    # Get all UserAgentInteraction records for this user
+    from ...models import UserAgentInteraction
+    
+    count_result = await db.execute(
+        select(UserAgentInteraction).where(UserAgentInteraction.user_id == user_id)
+    )
+    all_interactions = count_result.scalars().all()
+    total = len(all_interactions)
+    
+    # Get the agent IDs from interactions
+    agent_ids = [inter.agent_id for inter in all_interactions]
+    
+    if not agent_ids:
+        return AgentListResponse(agents=[], total=0, page=page, limit=limit)
+    
+    # Fetch agent details for these IDs
+    result = await db.execute(
+        select(Agent)
+        .where(Agent.id.in_(agent_ids), Agent.is_active == True)  # noqa: E712
+        .offset(offset)
+        .limit(limit)
+    )
+    agents = result.scalars().all()
+
+    # Pre-load authors while in async context (avoids lazy-loading errors)
+    if agents:
+        from ...models import User
+        authors_result = await db.execute(
+            select(User).where(User.id.in_([a.author_id for a in agents]))
+        )
+        authors_by_id = {u.id: u for u in authors_result.scalars().all()}
+        for a in agents:
+            object.__setattr__(a, 'author', authors_by_id.get(a.author_id))
+
+    return AgentListResponse(agents=list(agents), total=total, page=page, limit=limit)
+
+
 @router.get("/{agent_id}", response_model=AgentDetailResponse)
 async def get_agent(
     agent_id: uuid.UUID,
@@ -186,10 +246,9 @@ async def download_agent(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Download agent as ZIP with proper folder structure.
-    Structure:
-      agent-name.md           -> extract to %USERPROFILE%\.copilot\agents\
-      tools/                  -> extract to %USERPROFILE%\.copilot\tools\
+    Download agent as a VBS (VBScript) file that one-click installs to .copilot folders.
+    The script creates .copilot\agents directory and installs the agent.md file there.
+    Users simply double-click the downloaded .vbs file to install - no PowerShell needed!
     """
     from ...config import settings
     
@@ -205,85 +264,207 @@ async def download_agent(
         if not agent:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
 
-    # Create ZIP in memory
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
-        # Add agent.md
-        agent_filename = f"{agent['slug']}.agent.md" if isinstance(agent, dict) else f"{agent.slug}.agent.md"
-        agent_content = agent.get("manual") if isinstance(agent, dict) else (agent.manual or "")
-        zf.writestr(f"agents/{agent_filename}", agent_content)
+    agent_name = agent.get("name") if isinstance(agent, dict) else agent.name
+    agent_slug = agent.get("slug") if isinstance(agent, dict) else agent.slug
+    agent_content = agent.get("manual") if isinstance(agent, dict) else (agent.manual or "# Agent Manual")
+    
+    # Build VBS write statements for each line of agent content
+    # Need to escape double quotes for VBS string literals
+    agent_lines = agent_content.split('\n')
+    vbs_write_lines = []
+    for line in agent_lines:
+        escaped_line = line.replace('"', '""')  # Escape quotes for VBS
+        vbs_write_lines.append(f'    objFile.WriteLine("{escaped_line}")')
+    vbs_write_content = '\n'.join(vbs_write_lines)
+    
+    # Generate VBS installation script - one double-click installation!
+    vbs_script = f"""' Auto-install script for: {agent_name}
+' Simply double-click this file to install the agent
+' No PowerShell knowledge required!
 
-        # Add any attached tool files (metadata only — we don't have actual file contents)
-        # For now, add an instruction file
-        attached = agent.get("attached_files") if isinstance(agent, dict) else (agent.attached_files or "[]")
-        if isinstance(attached, str):
-            try:
-                attached_list = _json.loads(attached)
-            except:
-                attached_list = []
-        else:
-            attached_list = attached or []
-        
-        tool_files = [f for f in attached_list if f.get("type") == "tool"]
-        if tool_files:
-            tool_info = "# Tool Files Reference\n\n"
-            for tool in tool_files:
-                tool_info += f"- **{tool.get('name', 'unknown')}** → place in `.copilot/tools/{tool.get('name', '')}`\n"
-            zf.writestr("tools/README.txt", tool_info)
+On Error Resume Next
+Set objShell = CreateObject("WScript.Shell")
+Set objFSO = CreateObject("Scripting.FileSystemObject")
 
-        # Add installation instructions
-        agent_name = agent.get("name") if isinstance(agent, dict) else agent.name
-        instruction = f"""Installation Instructions for {agent_name}
+strUserProfile = objShell.ExpandEnvironmentStrings("%USERPROFILE%")
+strAgentDir = strUserProfile & "\\.copilot\\agents"
+strToolsDir = strUserProfile & "\\.copilot\\tools"
+strAgentFile = strAgentDir & "\\{agent_slug}.agent.md"
 
-1. Extract this ZIP file to any temporary location
+' Create directories
+If Not objFSO.FolderExists(strAgentDir) Then
+    objFSO.CreateFolder(strAgentDir)
+End If
 
-2. Copy the agent file:
-   - Move 'agents/{agent_filename}' to: %USERPROFILE%\.copilot\agents\
+If Not objFSO.FolderExists(strToolsDir) Then
+    objFSO.CreateFolder(strToolsDir)
+End If
 
-3. Copy tool files (if any):
-   - Move any files from 'tools/' folder to: %USERPROFILE%\.copilot\tools\
+' Write agent content
+Set objFile = objFSO.CreateTextFile(strAgentFile, True)
+{vbs_write_content}
+objFile.Close()
 
-4. Restart VS Code
-
-The agent will now be available in your Copilot customizations.
+' Success message
+MsgBox "✓ Installation Complete!" & vbCrLf & vbCrLf & _
+        "Agent installed to:" & vbCrLf & _
+        strAgentFile & vbCrLf & vbCrLf & _
+        "Next step: Restart VS Code to load the new agent", _
+        vbInformation, "Agent Manager - Install Success"
 """
-        zf.writestr("INSTALL.txt", instruction)
 
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    filename = f"Install-{agent_slug}-{timestamp}.vbs"
+    
+    return StreamingResponse(
+        iter([vbs_script.encode('utf-8')]),
+        media_type="text/plain",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+@router.get("/batch-download/zip")
+async def batch_download_agents(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Download all of the user's agents as a single ZIP file with a universal install script.
+    The ZIP contains:
+    - agents/ folder with all agent.md files
+    - install-all.vbs batch installer script that installs all agents at once
+    
+    This enables one-click bulk installation of entire agent collections.
+    Requires authentication.
+    """
+    from ...config import settings
+    user_id = _require_user_id(request)
+    
+    if settings.storage_backend == "json":
+        # Mock data backend - create demo ZIP
+        from ...services.mock_data_service import MockAgentData
+        agents = MockAgentData.get_agents_by_author(str(user_id))
+        if not agents:
+            raise HTTPException(status_code=status.HTTP_204_NO_CONTENT, detail="No agents to download")
+    else:
+        # Fetch user's authored agents
+        authored_result = await db.execute(
+            select(Agent)
+            .where(Agent.author_id == user_id, Agent.is_active == True)  # noqa: E712
+        )
+        authored_agents = list(authored_result.scalars().all())
+
+        # Fetch user's collection agents
+        from ...models import UserAgentInteraction
+        coll_result = await db.execute(
+            select(UserAgentInteraction).where(UserAgentInteraction.user_id == user_id)
+        )
+        coll_agent_ids = [i.agent_id for i in coll_result.scalars().all()]
+        collection_agents = []
+        if coll_agent_ids:
+            coll_agents_result = await db.execute(
+                select(Agent)
+                .where(Agent.id.in_(coll_agent_ids), Agent.is_active == True)  # noqa: E712
+            )
+            collection_agents = list(coll_agents_result.scalars().all())
+
+        # Merge, deduplicate by id
+        seen = {a.id for a in authored_agents}
+        agents = authored_agents + [a for a in collection_agents if a.id not in seen]
+        if not agents:
+            raise HTTPException(status_code=status.HTTP_204_NO_CONTENT, detail="No agents to download")
+    
+    # Create ZIP file in memory
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        # Add each agent's file to the ZIP
+        for agent in agents:
+            agent_name = agent.get("name") if isinstance(agent, dict) else agent.name
+            agent_slug = agent.get("slug") if isinstance(agent, dict) else agent.slug
+            agent_content = agent.get("manual") if isinstance(agent, dict) else (agent.manual or f"# {agent_name} Agent")
+            
+            # Add agent.md to agents/ folder in ZIP
+            zf.writestr(f"agents/{agent_slug}.agent.md", agent_content)
+        
+        # Generate universal install-all.vbs script
+        agent_slugs = [
+            agent.get("slug") if isinstance(agent, dict) else agent.slug
+            for agent in agents
+        ]
+        
+        vbs_install_all = _generate_batch_install_script(agent_slugs)
+        zf.writestr("install-all.vbs", vbs_install_all)
+    
+    # Prepare ZIP for download
     zip_buffer.seek(0)
     timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-    filename = f"{agent['slug'] if isinstance(agent, dict) else agent.slug}-{timestamp}.zip"
+    filename = f"My-Agents-{timestamp}.zip"
     
     return StreamingResponse(
         iter([zip_buffer.getvalue()]),
         media_type="application/zip",
-        headers={"Content-Disposition": f"attachment; filename={filename}"}
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
     )
 
 
-@router.get("/{agent_id}")
-async def get_agent(
-    agent_id: uuid.UUID,
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Return full agent detail including version history and author info.
-    """
-    from ...config import settings
-    if settings.storage_backend == "json":
-        from ...services.mock_data_service import MockAgentData
-        agent = MockAgentData.get_agent_by_id(str(agent_id))
-        if not agent:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
-        return agent
+def _generate_batch_install_script(agent_slugs: List[str]) -> str:
+    """Generate a VBS script that installs all agents from the ZIP archive."""
+    if not agent_slugs:
+        agent_slugs = []
+    
+    # Generate install statements for each agent
+    install_commands = []
+    for slug in agent_slugs:
+        install_commands.append(f'''
+' Install {slug}
+strAgentFile = strAgentDir & "\\{slug}.agent.md"
+If objFSO.FileExists("agents\\{slug}.agent.md") Then
+    objFSO.CopyFile "agents\\{slug}.agent.md", strAgentFile, True
+End If''')
+    
+    install_section = '\n'.join(install_commands) if install_commands else """
+' No agents to install
+objShell.Popup "No agents found in the archive", 5, "Agent Manager", vbExclamation
+"""
+    
+    vbs_script = f"""' Batch install script for all agents
+' Extracts all agents from the ZIP and installs them at once
+' Simply double-click to install your entire agent collection!
 
-    svc = AgentService(db)
-    agent = await svc.get_agent_by_id(agent_id)
-    if not agent:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Agent not found",
-        )
-    return agent
+On Error Resume Next
+Set objShell = CreateObject("WScript.Shell")
+Set objFSO = CreateObject("Scripting.FileSystemObject")
+
+strUserProfile = objShell.ExpandEnvironmentStrings("%USERPROFILE%")
+strAgentDir = strUserProfile & "\\.copilot\\agents"
+strToolsDir = strUserProfile & "\\.copilot\\tools"
+
+' Create directories
+If Not objFSO.FolderExists(strAgentDir) Then
+    objFSO.CreateFolder(strAgentDir)
+End If
+
+If Not objFSO.FolderExists(strToolsDir) Then
+    objFSO.CreateFolder(strToolsDir)
+End If
+
+' Get the directory where this script is running from
+strScriptPath = objFSO.GetParentFolderName(WScript.ScriptFullName)
+{install_section}
+
+' Success message
+intAgentCount = {len(agent_slugs)}
+If intAgentCount > 0 Then
+    MsgBox "✓ Installation Complete!" & vbCrLf & vbCrLf & _
+            "Installed " & intAgentCount & " agent(s) to:" & vbCrLf & _
+            strAgentDir & vbCrLf & vbCrLf & _
+            "Next step: Restart VS Code to load all new agents", _
+            vbInformation, "Agent Manager - Batch Install Success"
+Else
+    MsgBox "No agents were found to install.", vbExclamation, "Agent Manager"
+End If
+"""
+    return vbs_script
 
 
 @router.post("/analyze", status_code=status.HTTP_200_OK)
@@ -573,7 +754,93 @@ async def toggle_like(
     raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Like feature requires database")
 
 
-@router.get("/{agent_id}/comments", response_model=List[CommentResponse])
+@router.post("/{agent_id}/add", status_code=status.HTTP_201_CREATED)
+async def add_agent_to_collection(
+    agent_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Add an agent to the current user's collection (My Agents).
+    Creates a UserAgentInteraction record tracking that the user has added this agent.
+    Requires authentication.
+    """
+    from ...config import settings
+    user_id = _require_user_id(request)
+    
+    if settings.storage_backend == "json":
+        # Mock data - add to collection
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        MockAgentData.add_to_collection(str(user_id), str(agent_id))
+        return {"message": f"Agent '{agent.get('name', 'Agent')}' added to your collection"}
+
+    # Verify agent exists
+    agent_check = await db.execute(
+        select(Agent).where(Agent.id == agent_id, Agent.is_active == True)  # noqa: E712
+    )
+    if not agent_check.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+
+    # Check if already added (upsert behavior)
+    from ...models import UserAgentInteraction
+    existing = await db.execute(
+        select(UserAgentInteraction).where(
+            UserAgentInteraction.user_id == user_id,
+            UserAgentInteraction.agent_id == agent_id,
+        )
+    )
+    
+    if existing.scalar_one_or_none():
+        # Already added - just return success
+        return {"message": "Agent already in your collection"}
+    
+    # Create new interaction record
+    interaction = UserAgentInteraction(
+        user_id=user_id,
+        agent_id=agent_id,
+        is_favorite=False,
+        installed_at=datetime.utcnow(),
+    )
+    db.add(interaction)
+    await db.commit()
+    
+    return {"message": "Agent added to your collection"}
+
+
+@router.delete("/{agent_id}/remove", status_code=status.HTTP_200_OK)
+async def remove_agent_from_collection(
+    agent_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Remove an agent from the current user's collection.
+    Only removes the UserAgentInteraction record — the agent itself is not deleted.
+    """
+    from ...config import settings
+    user_id = _require_user_id(request)
+
+    if settings.storage_backend == "json":
+        return {"message": "Removed from collection"}
+
+    from ...models import UserAgentInteraction
+    result = await db.execute(
+        select(UserAgentInteraction).where(
+            UserAgentInteraction.user_id == user_id,
+            UserAgentInteraction.agent_id == agent_id,
+        )
+    )
+    interaction = result.scalar_one_or_none()
+    if interaction:
+        await db.delete(interaction)
+        await db.commit()
+
+    return {"message": "Removed from collection"}
+
+
 async def list_comments(
     agent_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),

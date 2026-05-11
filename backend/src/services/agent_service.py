@@ -41,11 +41,12 @@ class AgentService:
         limit = min(limit, 100)
         offset = (page - 1) * limit
 
-        query = (
-            select(Agent)
-            .join(User, Agent.author_id == User.id)
-            .where(Agent.is_active == True)  # noqa: E712
-        )
+        # Start with base query
+        query = select(Agent).where(Agent.is_active == True)  # noqa: E712
+        
+        # Only join User if we need to filter by author
+        if author:
+            query = query.join(User, Agent.author_id == User.id)
 
         if search:
             term = f"%{search.lower()}%"
@@ -86,21 +87,33 @@ class AgentService:
         total = total_result.scalar_one()
 
         # Fetch page
-        paged = query.options(selectinload(Agent.author)).offset(offset).limit(limit)
+        paged = query.offset(offset).limit(limit)
         result = await self.db.execute(paged)
         agents = result.scalars().all()
 
-        # Inject comment counts in one batch query
+        # Pre-load author data while still in async context to avoid lazy loading errors
         if agents:
             agent_ids = [a.id for a in agents]
+            
+            # Load author data
+            authors_result = await self.db.execute(
+                select(User).where(User.id.in_([a.author_id for a in agents]))
+            )
+            authors_by_id = {u.id: u for u in authors_result.scalars().all()}
+            
+            # Load comment counts
             cnt_result = await self.db.execute(
                 select(AgentComment.agent_id, func.count(AgentComment.id).label("cnt"))
                 .where(AgentComment.agent_id.in_(agent_ids))
                 .group_by(AgentComment.agent_id)
             )
             counts = {row.agent_id: row.cnt for row in cnt_result}
+            
+            # Set all attributes while in async context
             for a in agents:
                 a.comment_count = counts.get(a.id, 0)
+                # Force-set the author to prevent lazy loading later
+                object.__setattr__(a, 'author', authors_by_id.get(a.author_id))
 
         return {
             "agents": agents,

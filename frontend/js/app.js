@@ -4,9 +4,8 @@
  */
 
 // API Configuration - detect backend URL dynamically
-const API_BASE_URL = window.location.hostname === 'localhost' 
-    ? `http://localhost:8000/api`
-    : `/api`;
+const _isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const API_BASE_URL = _isLocal ? 'http://localhost:8001/api' : '/api';
 const API_TIMEOUT = 30000;
 
 // State Management
@@ -202,25 +201,55 @@ function handleUnauthorized() {
 }
 
 function updateAuthUI() {
-    // Sidebar auth link (has an inner <span> for text)
-    const authLink = document.getElementById("authLink");
-    const topbarAuthLink = document.getElementById("topbarAuthLink");
-    const label = state.isAuthenticated ? "Sign Out" : "Sign In";
+    const isAuth = state.isAuthenticated;
+    const username = state.currentUser && state.currentUser.username ? state.currentUser.username : '';
+    const initial = username ? username[0].toUpperCase() : '?';
+
+    // Sidebar auth link
+    const authLink = document.getElementById('authLink');
     if (authLink) {
-        const span = authLink.querySelector("span");
-        if (span) span.textContent = label; else authLink.textContent = label;
-        authLink.onclick = (e) => {
-            e.preventDefault();
-            if (state.isAuthenticated) signOut(); else showModal();
-        };
+        const span = authLink.querySelector('span');
+        if (isAuth) {
+            authLink.dataset.action = 'signout';
+            if (span) span.textContent = username || 'Sign Out';
+            authLink.onclick = (e) => { e.preventDefault(); signOut(); };
+        } else {
+            if (span) span.textContent = 'Sign In';
+            authLink.onclick = (e) => { e.preventDefault(); showModal(); };
+        }
     }
+
+    // Topbar auth link (mobile)
+    const topbarAuthLink = document.getElementById('topbarAuthLink');
     if (topbarAuthLink) {
-        topbarAuthLink.textContent = label;
-        topbarAuthLink.onclick = (e) => {
-            e.preventDefault();
-            if (state.isAuthenticated) signOut(); else showModal();
-        };
+        if (isAuth) {
+            topbarAuthLink.outerHTML = `<span class="user-avatar" id="topbarAuthLink" title="${escapeHtml(username)}" onclick="signOut()">${initial}</span>`;
+        } else {
+            // Restore as link if it was swapped to span
+            const existing = document.getElementById('topbarAuthLink');
+            if (existing && existing.tagName !== 'A') {
+                existing.outerHTML = '<a href="#" class="topbar-auth" id="topbarAuthLink">Sign In</a>';
+            }
+            const link = document.getElementById('topbarAuthLink');
+            if (link) { link.textContent = 'Sign In'; link.onclick = (e) => { e.preventDefault(); showModal(); }; }
+        }
     }
+
+    // Nav avatar for navbar pages (home.html, manager.html, agent-detail.html)
+    const authNavBtn = document.getElementById('authNavBtn');
+    if (authNavBtn) {
+        if (isAuth) {
+            authNavBtn.innerHTML = `<span class="user-avatar" title="${escapeHtml(username)}">${initial}</span>`;
+            authNavBtn.onclick = (e) => { e.preventDefault(); signOut(); };
+        } else {
+            authNavBtn.textContent = 'Sign In';
+            authNavBtn.onclick = (e) => { e.preventDefault(); window.location.href = '/pages/login.html'; };
+        }
+    }
+
+    // My Agents nav link visibility
+    const managerLink = document.getElementById('managerLink');
+    if (managerLink) managerLink.style.display = isAuth ? 'inline' : 'none';
 }
 
 // ============================================================
@@ -304,6 +333,16 @@ async function loadAgents() {
 
     window.AgentCards.showLoading();
 
+    // Wait for collection to load first if user is authenticated
+    const token = localStorage.getItem('auth_token');
+    if (token && window.loadCollectionData) {
+        try {
+            await window.loadCollectionData();
+        } catch (err) {
+            console.warn('Failed to load collection before rendering agents:', err);
+        }
+    }
+
     const search = window.AgentSearch ? window.AgentSearch.getSearchTerm() : '';
     const category = window.AgentFilters ? window.AgentFilters.getCategory() : '';
     const sort = window.AgentFilters ? window.AgentFilters.getSortOrder() : 'newest';
@@ -317,7 +356,6 @@ async function loadAgents() {
     params.set('limit', String(PAGE_SIZE));
 
     try {
-        const token = localStorage.getItem('auth_token');
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -563,31 +601,82 @@ async function _postDetailComment(event, agentId) {
 
 async function loadMyAgents() {
     showLoadingSpinner(true);
+    const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+    const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
     try {
-        const response = await api.get("/agents/me");
-        const list = document.getElementById("myAgentsList");
-        if (response.agents.length === 0) {
-            list.innerHTML = "<p>You haven't published any agents yet.</p>";
+        // Fetch authored agents and collection agents in parallel
+        const [authoredRes, collectionRes] = await Promise.all([
+            fetch(`${API_BASE_URL}/agents/me?page=1&limit=100`, { headers }),
+            fetch(`${API_BASE_URL}/agents/collection/my-agents?page=1&limit=100`, { headers }),
+        ]);
+
+        let agents = [];
+        let authoredIds = new Set();
+        if (authoredRes.ok) {
+            const data = await authoredRes.json();
+            agents = agents.concat(data.agents || []);
+            authoredIds = new Set((data.agents || []).map(a => a.id));
+        }
+        if (collectionRes.ok) {
+            const data = await collectionRes.json();
+            const newAgents = (data.agents || []).filter(a => !authoredIds.has(a.id));
+            // Tag collection-only agents so we can show the right buttons
+            newAgents.forEach(a => { a._collectionOnly = true; });
+            agents = agents.concat(newAgents);
+        }
+
+        const list = document.getElementById('myAgentsList');
+        const installAllBtn = document.getElementById('spaInstallAllBtn');
+
+        if (agents.length === 0) {
+            if (installAllBtn) installAllBtn.style.display = 'none';
+            list.innerHTML = '<p style="color:var(--text-muted)">No agents yet. Click <strong>+ Publish New Agent</strong> to upload one, or add agents from the Discover page.</p>';
         } else {
-            list.innerHTML = response.agents
-                .map(
-                    (agent) => `
-                <div class="agent-item">
-                    <h3>${escapeHtml(agent.name)}</h3>
-                    <p>${escapeHtml((agent.description || '').substring(0, 50))}...</p>
-                    <div>
-                        <button class="btn btn-secondary" onclick="editAgent('${agent.id}')">Edit</button>
-                        <button class="btn btn-danger" onclick="deleteAgent('${agent.id}')">Delete</button>
+            if (installAllBtn) {
+                installAllBtn.style.display = 'inline-flex';
+                installAllBtn.onclick = _handleSpaInstallAll;
+            }
+            list.innerHTML = agents.map(agent => {
+                const isOwned = !agent._collectionOnly;
+                const actionBtns = isOwned
+                    ? `<button class="btn btn-secondary" onclick="editAgent('${agent.id}')">Edit</button>
+                       <button class="btn btn-danger" onclick="deleteAgent('${agent.id}')">Delete</button>`
+                    : `<button class="btn btn-ghost" onclick="removeFromCollection('${agent.id}')">Remove</button>`;
+                return `
+                <div class="agent-item" id="agent-item-${agent.id}">
+                    <div style="flex:1;min-width:0">
+                        <h3 style="margin:0 0 0.25rem">${escapeHtml(agent.name)}</h3>
+                        <p style="margin:0 0 0.5rem;color:var(--text-muted);font-size:0.875rem">${escapeHtml((agent.description || '').substring(0, 100))}${(agent.description || '').length > 100 ? '\u2026' : ''}</p>
+                        ${agent.author ? `<small style="color:var(--text-muted)">by ${escapeHtml(agent.author.username)}</small>` : ''}
                     </div>
-                </div>
-            `
-                )
-                .join("");
+                    <div style="display:flex;gap:0.5rem;flex-shrink:0">
+                        ${actionBtns}
+                    </div>
+                </div>`;
+            }).join('');
         }
     } catch (error) {
-        showNotification("Failed to load your agents", "error");
+        showNotification('Failed to load your agents', 'error');
     } finally {
         showLoadingSpinner(false);
+    }
+}
+
+async function _handleSpaInstallAll() {
+    const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+    if (!token) { showModal(); return; }
+    try {
+        const resp = await fetch(`${API_BASE_URL}/agents/batch-download/zip`, {
+            headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'my-agents.zip'; a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+        showNotification('Download failed: ' + err.message, 'error');
     }
 }
 
@@ -607,6 +696,34 @@ async function deleteAgent(agentId) {
         loadMyAgents();
     } catch (err) {
         showNotification('Delete failed: ' + err.message, 'error');
+    }
+}
+
+async function removeFromCollection(agentId) {
+    if (!confirm('Remove this agent from your list? The agent will still be available in Discover.')) return;
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const res = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(agentId)}/remove`, {
+            method: 'DELETE',
+            headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        // Remove the row instantly without reloading the whole list
+        const row = document.getElementById(`agent-item-${agentId}`);
+        if (row) row.remove();
+        // Hide Install All if list is now empty
+        const list = document.getElementById('myAgentsList');
+        if (list && !list.querySelector('.agent-item')) {
+            const btn = document.getElementById('spaInstallAllBtn');
+            if (btn) btn.style.display = 'none';
+            list.innerHTML = '<p style="color:var(--text-muted)">No agents yet. Click <strong>+ Publish New Agent</strong> to upload one, or add agents from the Discover page.</p>';
+        }
+        showNotification('Removed from your list.', 'success');
+    } catch (err) {
+        showNotification('Remove failed: ' + err.message, 'error');
     }
 }
 
