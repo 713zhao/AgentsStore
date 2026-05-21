@@ -24,14 +24,14 @@ if ($KillExisting) {
 Write-Host "📡 Starting Backend (FastAPI on port 8001)..." -ForegroundColor Cyan
 $backendJob = Start-Job -ScriptBlock {
     cd c:\Projects\AgentsStore
-    & .\.venv\Scripts\python -m uvicorn backend.src.main:app --host 127.0.0.1 --port 8001
+    & .\.venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
 } -Name "AgentStore-Backend"
 
 # Start Frontend (HTTP Server on port 3000)
 Write-Host "🌐 Starting Frontend (HTTP Server on port 3000)..." -ForegroundColor Cyan
 $frontendJob = Start-Job -ScriptBlock {
     cd c:\Projects\AgentsStore\frontend
-    & C:\Projects\AgentsStore\.venv\Scripts\python -m http.server 3000
+    & C:\Projects\AgentsStore\.venv\Scripts\python serve.py 3000
 } -Name "AgentStore-Frontend"
 
 # Wait for servers to start

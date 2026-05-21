@@ -4,8 +4,8 @@
  */
 
 // API Configuration - detect backend URL dynamically
-const _isLocal = ['localhost', '127.0.0.1'].includes(window.location.hostname);
-const API_BASE_URL = _isLocal ? 'http://localhost:8001/api' : '/api';
+// Use the same host but port 8001 for the API backend
+const API_BASE_URL = `http://${window.location.hostname}:8001/api`;
 const API_TIMEOUT = 30000;
 
 // State Management

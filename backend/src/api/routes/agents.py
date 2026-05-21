@@ -559,7 +559,8 @@ async def create_agent(
         )
 
     processor = FileProcessorService()
-    processed = await processor.process_agent_upload(agent_file, skills_file)
+    first_skill_file = skill_files[0] if skill_files else None
+    processed = await processor.process_agent_upload(agent_file, first_skill_file)
 
     # Prefer the user-edited description from the form; fall back to LLM result
     final_description = (description.strip() if description and description.strip()

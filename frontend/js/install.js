@@ -10,10 +10,8 @@
 (function (window) {
     'use strict';
 
-    // Detect API base URL: on localhost, point to backend port 8001; otherwise use relative /api
-    var API_BASE = window.location.hostname === "localhost"
-        ? "http://localhost:8001/api"
-        : "/api";
+    // Detect API base URL using same hostname as frontend but with backend port 8001
+    var API_BASE = `http://${window.location.hostname}:8001/api`;
 
     /**
      * Trigger an installation by downloading the agent ZIP.

@@ -12,10 +12,8 @@ const _AUTH_TOKEN_KEY = "auth_token";
 const _AUTH_USER_KEY  = "auth_user";
 const _SESSION_WARN_MINUTES = 30;
 
-// Detect backend URL the same way app.js does
-const _API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
-    ? "http://localhost:8001/api"
-    : "/api";
+// Detect backend URL - use same hostname as frontend but with backend port 8001
+const _API_BASE = `http://${window.location.hostname}:8001/api`;
 
 console.log("[Auth] API Base URL:", _API_BASE);
 
