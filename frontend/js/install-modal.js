@@ -32,16 +32,26 @@
         if (_loaded) return Promise.resolve();
         return fetch(MODAL_COMPONENT)
             .then(function (res) {
-                if (!res.ok) throw new Error('Failed to load install modal component');
+                if (!res.ok) {
+                    console.error('Failed to load install modal component: ' + res.status + ' ' + res.statusText);
+                    throw new Error('Failed to load install modal component: HTTP ' + res.status);
+                }
                 return res.text();
             })
             .then(function (html) {
                 var container = document.getElementById('installModalContainer');
-                if (container) {
-                    container.innerHTML = html;
-                    _bindEvents();
-                    _loaded = true;
+                if (!container) {
+                    console.error('installModalContainer not found in DOM');
+                    throw new Error('installModalContainer not found');
                 }
+                container.innerHTML = html;
+                _bindEvents();
+                _loaded = true;
+                console.log('Install modal component loaded successfully');
+            })
+            .catch(function (err) {
+                console.error('Error loading install modal:', err.message);
+                throw err;
             });
     }
 
@@ -103,76 +113,47 @@
         if (!modal) return;
 
         var agentId = modal.getAttribute('data-agent-id');
-        var scopeEl = modal.querySelector('input[name="installScope"]:checked');
-        var scope = scopeEl ? scopeEl.value : 'global';
-
         var submitBtn = document.getElementById('installModalSubmit');
         if (submitBtn) submitBtn.disabled = true;
 
-        _showProgress(true, 0, 'Requesting installation...');
+        _showProgress(true, 10, 'Downloading agent package...');
 
         if (window.Install && window.Install.triggerInstall) {
-            window.Install.triggerInstall(agentId, scope)
+            window.Install.triggerInstall(agentId, 'global')
                 .then(function (result) {
-                    _showProgress(true, 20, 'Downloading installation script...');
-                    if (result && result.installation_id) {
-                        var installId = result.installation_id;
-                        // Start polling status
-                        if (window.InstallStatus && window.InstallStatus.startPolling) {
-                            window.InstallStatus.startPolling(
-                                agentId,
-                                installId,
-                                _onStatusUpdate
-                            );
+                    console.log('Install success:', result);
+                    _showProgress(true, 100, 'Download complete!');
+                    var instructions = '<span class="success-msg"><strong>✓ Installation script ready!</strong></span>' +
+                        '<p>Your one-click installation file has been downloaded.</p>' +
+                        '<p><strong>Installation (one click!):</strong></p>' +
+                        '<ul style="text-align: left; margin: 10px 0;">' +
+                        '<li><strong>Find</strong> the <code style="background:#f0f0f0;padding:2px 6px;border-radius:3px;color:#000">Install-*.vbs</code> file in your Downloads folder</li>' +
+                        '<li><strong>Double-click</strong> it to run (that\'s it!)</li>' +
+                        '<li><strong>Click OK</strong> on the success message</li>' +
+                        '<li><strong>Restart VS Code</strong> to load the new agent</li>' +
+                        '</ul>' +
+                        '<p style="font-size:0.9em;color:#666;margin-top:10px">No PowerShell prompts, no execution policies to configure. The script automatically creates the .copilot/agents folder and installs your agent.</p>';
+                    setTimeout(function () {
+                        _showProgress(false);
+                        _showResult(instructions);
+                        if (submitBtn) {
+                            submitBtn.textContent = 'Close';
+                            submitBtn.disabled = false;
+                            submitBtn.onclick = _close;
                         }
-                        // Trigger script download if URL is provided
-                        if (result.script_url) {
-                            _downloadScript(result.script_url);
-                            // After download prompt, optimistically report success.
-                            // The user still needs to run the script, but we mark it
-                            // as success here since we cannot hook into local execution.
-                            if (window.Install && window.Install.reportCompletion) {
-                                window.Install.reportCompletion(agentId, installId, 'success')
-                                    .catch(function () { /* non-fatal */ });
-                            }
-                        }
-                    }
+                    }, 500);
                 })
                 .catch(function (err) {
+                    console.error('Install failed:', err);
                     _showProgress(false);
-                    _showResult('<span class="error-msg">Installation failed: ' + _esc(err.message) + '</span>');
+                    _showResult('<span class="error-msg"><strong>Download failed:</strong> ' + _esc(err.message) + '</span>');
                     if (submitBtn) submitBtn.disabled = false;
                 });
         } else {
+            console.error('Install module not available. window.Install:', window.Install);
             _showProgress(false);
             _showResult('<span class="error-msg">Install module not loaded.</span>');
             if (submitBtn) submitBtn.disabled = false;
-        }
-    }
-
-    /** Called by the status poller on each update. */
-    function _onStatusUpdate(statusData) {
-        if (!statusData) return;
-        var progress = statusData.progress || 0;
-        var status = statusData.status || 'pending';
-        var msg = status === 'success'
-            ? 'Installation complete!'
-            : status === 'failed'
-                ? 'Installation failed: ' + _esc(statusData.error_message || 'unknown error')
-                : 'Installing... (' + progress + '%)';
-
-        _showProgress(status !== 'success' && status !== 'failed', progress, msg);
-
-        if (status === 'success') {
-            _showResult('<span class="success-msg">Agent installed successfully!</span>');
-            var submitBtn = document.getElementById('installModalSubmit');
-            if (submitBtn) submitBtn.textContent = 'Done';
-            submitBtn.disabled = false;
-            submitBtn.onclick = _close;
-        } else if (status === 'failed') {
-            _showResult('<span class="error-msg">' + _esc(msg) + '</span>');
-            var submitBtnF = document.getElementById('installModalSubmit');
-            if (submitBtnF) submitBtnF.disabled = false;
         }
     }
 

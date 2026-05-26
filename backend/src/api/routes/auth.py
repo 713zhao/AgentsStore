@@ -18,10 +18,12 @@ from ...schemas import (
     UserLoginRequest,
     TokenResponse,
     UserResponse,
+    UserPublicResponse,
     LogoutRequest,
 )
 from ...security.password import hash_password, verify_password
 from ...services.session_service import SessionService
+from ...config import settings
 from ...logging_config import logger
 
 router = APIRouter()
@@ -31,12 +33,32 @@ router = APIRouter()
 async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_db)):
     """
     Register a new user account.
-    
+
     - Validates email uniqueness
     - Hashes password with bcrypt (12 rounds)
     - Creates a session and returns JWT token
+    - In debug mode without DB: uses in-memory MockAuthService
     """
-    # Check email is not already taken
+    if settings.storage_backend == "json":
+        # Debug mode: use in-memory mock (no DB required)
+        from ...services.mock_auth_service import MockAuthService
+        try:
+            token, expires_at, user = MockAuthService.register(
+                email=request.email,
+                password=request.password,
+                username=request.username,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
+        return TokenResponse(
+            token=token,
+            expires_in=expires_in,
+            user_id=user["id"],
+            username=user["username"],
+        )
+
+    # Production: use database
     result = await db.execute(select(User).where(User.email == request.email))
     if result.scalar_one_or_none():
         raise HTTPException(
@@ -44,7 +66,6 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
             detail="An account with this email already exists",
         )
 
-    # Create user
     user = User(
         email=request.email,
         password_hash=hash_password(request.password),
@@ -54,7 +75,6 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
     await db.commit()
     await db.refresh(user)
 
-    # Create session
     session_svc = SessionService(db)
     token, expires_at = await session_svc.create_session(user.id)
 
@@ -68,19 +88,52 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
 async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
     """
     Authenticate user and return a JWT access token.
-    
-    - Validates credentials
-    - Updates last_login timestamp
-    - Creates new session
+
+    - Accepts email address or username as identifier
+    - Returns 404 with detail "USER_NOT_FOUND" when identifier doesn't match any account
+      (allows the frontend to auto-redirect to sign-up with pre-filled fields)
+    - In debug mode without DB: uses in-memory MockAuthService
     """
-    result = await db.execute(select(User).where(User.email == request.email))
+    if settings.storage_backend == "json":
+        # Debug mode: use in-memory mock (no DB required)
+        from ...services.mock_auth_service import MockAuthService
+        try:
+            token, expires_at, user = MockAuthService.login(
+                identifier=request.identifier,
+                password=request.password,
+            )
+        except ValueError as exc:
+            msg = str(exc)
+            if msg == "USER_NOT_FOUND":
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="USER_NOT_FOUND")
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=msg)
+        expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
+        return TokenResponse(
+            token=token,
+            expires_in=expires_in,
+            user_id=user["id"],
+            username=user["username"],
+        )
+
+    # Production: look up by email or username
+    identifier = request.identifier
+    if "@" in identifier:
+        result = await db.execute(select(User).where(User.email == identifier))
+    else:
+        result = await db.execute(select(User).where(User.username == identifier))
     user = result.scalar_one_or_none()
 
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="USER_NOT_FOUND",
+        )
+
     # Use constant-time comparison to prevent timing attacks
-    if not user or not verify_password(request.password, user.password_hash):
+    if not verify_password(request.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid email or password",
+            detail="Invalid credentials",
         )
 
     if not user.is_active:
@@ -89,11 +142,9 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
             detail="Account is disabled",
         )
 
-    # Update last_login
     user.last_login = datetime.now(timezone.utc)
     await db.commit()
 
-    # Create session
     session_svc = SessionService(db)
     token, expires_at = await session_svc.create_session(user.id)
 
@@ -101,6 +152,44 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
     return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+
+
+@router.get("/me", response_model=UserPublicResponse)
+async def get_me(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Validate JWT and return the current user's public profile."""
+    from ...security.jwt_handler import decode_access_token
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+    try:
+        payload = decode_access_token(auth.split(" ", 1)[1])
+        user_id_str = payload.get("sub")
+        if not user_id_str:
+            raise ValueError("No sub claim")
+    except Exception:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
+
+    if settings.storage_backend == "json":
+        from ...services.mock_auth_service import MockAuthService
+        user = MockAuthService.get_user_by_id(user_id_str)
+        if user:
+            return user
+        # Token valid but user not in mock store (backend restarted) — return minimal profile
+        return UserPublicResponse(
+            id=uuid.UUID(user_id_str),
+            username=None,
+            is_maintainer=False,
+            created_at=datetime.now(timezone.utc),
+        )
+
+    result = await db.execute(select(User).where(User.id == uuid.UUID(user_id_str)))
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
@@ -173,3 +262,5 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     return user
+
+

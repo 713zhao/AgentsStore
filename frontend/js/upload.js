@@ -5,7 +5,7 @@
 (function () {
     'use strict';
 
-    const API_BASE = '/api/agents';
+    const API_BASE = `http://${window.location.hostname}:8001/api/agents`;
 
     // -------------------------------------------------------------------------
     // Initialise upload panel when the page is ready

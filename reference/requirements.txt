@@ -1,0 +1,8 @@
+openai
+pyyaml
+numpy
+python-dotenv
+python-certifi-win32
+beautifulsoup4
+lxml
+weasyprint

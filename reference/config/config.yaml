@@ -1,0 +1,27 @@
+vio:
+  base_url: https://vio.automotive-wan.com:446
+  api_token: AD2hDpSuimb43LjV5TLKUL06inkZkndS8bkB6MwA5wg
+  headers:
+    useLegacyCompletionsEndpoint: 'false'
+    X-Tenant-ID: default_tenant
+  embedding_model: amazon.titan-embed-text-v2:0
+rag:
+  chunk_size: 1000
+  chunk_overlap: 200
+  top_k: 5
+  uploads_dir: uploads
+  metadata_file: uploads/knowledge_base.json
+  # VIO Model for server-side file management (using headlessvio.py add_file/load_file)
+  vio_file_model: S3P_Knowledge
+  # Track uploaded files to VIO in JSON file
+  vio_uploaded_files_track: uploads/vio_uploaded_files.json
+git:
+  default_repo_path: knowledge_repo
+  update_interval: 300
+  enable_auto_update: true
+  repo_url: https://github-ix.int.automotive-wan.com/uidc1098/S3P_Knowledge.git
+app:
+  server_name: 0.0.0.0
+  server_port: 7860
+  enable_git_updates: true
+  default_llm_mode: VIO:Claude 4.5 Sonnet

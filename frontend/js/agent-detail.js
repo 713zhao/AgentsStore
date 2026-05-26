@@ -8,7 +8,7 @@
 (function (window) {
     'use strict';
 
-    const API_BASE = '/api';
+    const API_BASE = `http://${window.location.hostname}:8001/api`;
 
     /** Extract a URL query parameter by name. */
     function _getParam(name) {
@@ -144,7 +144,7 @@
 
     /** Render the full agent detail into the DOM. */
     function _renderAgent(agent) {
-        document.title = `${agent.name || 'Agent'} — Agent Manager`;
+        document.title = `${agent.name || 'Agent'} — UX Agents Store`;
 
         const set = function (id, value) {
             const el = document.getElementById(id);
@@ -186,8 +186,12 @@
             installBtn.setAttribute('data-agent-id', _esc(agent.id || ''));
             installBtn.setAttribute('data-agent-name', _esc(agent.name || ''));
             installBtn.addEventListener('click', function () {
+                console.log('Install button clicked for agent:', agent.name, 'ID:', agent.id);
                 if (window.InstallModal && window.InstallModal.open) {
+                    console.log('Opening install modal...');
                     window.InstallModal.open(agent.id, agent.name);
+                } else {
+                    console.error('InstallModal not available. window.InstallModal:', window.InstallModal);
                 }
             });
         }

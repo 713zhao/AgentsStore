@@ -5,7 +5,7 @@ import json
 import uuid
 from datetime import datetime
 from typing import Optional, List
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, Field, field_validator
 import re
 
 
@@ -14,7 +14,7 @@ import re
 # =============================================================================
 
 class UserRegisterRequest(BaseModel):
-    email: EmailStr
+    email: str  # Use str instead of EmailStr to avoid email-validator dependency
     password: str = Field(min_length=8, max_length=128)
     username: Optional[str] = Field(default=None, max_length=100)
 
@@ -31,7 +31,7 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    email: EmailStr
+    identifier: str  # email address or username
     password: str
 
 
@@ -121,16 +121,32 @@ class AgentResponse(BaseModel):
     repository_url: Optional[str]
     license: Optional[str]
     contributors: List[str] = []
+    attached_files: List[dict] = []
     like_count: int
     comment_count: int = 0
     is_active: bool
     created_at: datetime
     updated_at: datetime
-    author: UserPublicResponse
+    author: Optional[UserPublicResponse] = None
 
     @field_validator("contributors", mode="before")
     @classmethod
     def parse_contributors(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except (json.JSONDecodeError, ValueError):
+                return []
+        return []
+
+    @field_validator("attached_files", mode="before")
+    @classmethod
+    def parse_attached_files(cls, v):
         if v is None:
             return []
         if isinstance(v, list):
@@ -209,7 +225,7 @@ class LikeResponse(BaseModel):
 
 
 class ShareRequest(BaseModel):
-    recipient_email: EmailStr
+    recipient_email: str  # Use str instead of EmailStr to avoid email-validator dependency
     message: Optional[str] = Field(default=None, max_length=1000)
 
 

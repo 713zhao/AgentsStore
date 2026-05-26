@@ -1,0 +1,124 @@
+<!-- Enhanced Install Modal: Two-method installation -->
+<div id="installModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="installModalTitle" style="display:none">
+    <div class="modal-overlay" id="installModalOverlay"></div>
+    <div class="modal-dialog" style="max-width: 500px;">
+        <div class="modal-header">
+            <h2 id="installModalTitle">Install Agent</h2>
+            <button class="modal-close" id="installModalClose" aria-label="Close">&times;</button>
+        </div>
+        
+        <div class="modal-body">
+            <p id="installAgentName" class="install-agent-name" style="font-weight:bold;margin-bottom:20px;"></p>
+            
+            <!-- Installation Method Tabs -->
+            <div class="install-tabs" style="display:flex; gap:10px; margin-bottom:20px; border-bottom:2px solid #eee;">
+                <button class="install-tab active" data-method="command" style="flex:1;padding:10px;border:none;background:none;cursor:pointer;font-weight:bold;border-bottom:3px solid #007acc;color:#007acc;">
+                    📋 Copy Command
+                </button>
+                <button class="install-tab" data-method="download" style="flex:1;padding:10px;border:none;background:none;cursor:pointer;font-weight:bold;border-bottom:3px solid transparent;">
+                    ⬇️ Download Script
+                </button>
+            </div>
+
+            <!-- Method 1: Copy Command (Automatic) -->
+            <div class="install-method command" style="display:block;">
+                <p style="font-size:0.9em;color:#666;margin-bottom:15px;">
+                    <strong>Fastest way:</strong> Copy the command below and paste into PowerShell. Installation runs automatically!
+                </p>
+                
+                <div class="command-box" style="background:#f5f5f5;border:1px solid #ddd;border-radius:5px;padding:12px;margin-bottom:15px;position:relative;">
+                    <code id="installCommand" style="font-family:monospace;font-size:0.85em;word-break:break-all;display:block;color:#333;">
+                        irm 'http://localhost:3000/api/agents/{agentId}/install-command' | iex
+                    </code>
+                    <button class="btn btn-sm" id="copyCommandBtn" style="position:absolute;top:10px;right:10px;padding:5px 10px;font-size:0.8em;">
+                        Copy
+                    </button>
+                </div>
+
+                <ol style="font-size:0.9em;color:#333;margin-left:20px;">
+                    <li style="margin-bottom:10px;">Open <strong>PowerShell</strong> (Win+R → "powershell" → Enter)</li>
+                    <li style="margin-bottom:10px;">Paste the command above (Ctrl+V)</li>
+                    <li style="margin-bottom:10px;">Press Enter and wait for completion</li>
+                    <li style="margin-bottom:10px;">Restart VS Code</li>
+                </ol>
+
+                <div id="commandSuccess" style="display:none;background:#d4edda;border:1px solid #c3e6cb;border-radius:5px;padding:10px;margin-top:15px;color:#155724;">
+                    ✓ <strong>Installation completed!</strong> Restart VS Code to see your new agent.
+                </div>
+            </div>
+
+            <!-- Method 2: Download Script (Manual) -->
+            <div class="install-method download" style="display:none;">
+                <p style="font-size:0.9em;color:#666;margin-bottom:15px;">
+                    Download an installer script and double-click to run.
+                </p>
+                
+                <div id="downloadProgress" class="install-progress" style="display:none;margin-bottom:15px;">
+                    <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100">
+                        <div class="progress-fill" id="installProgressFill" style="width:0%;background:#007acc;height:4px;border-radius:2px;"></div>
+                    </div>
+                    <p id="installProgressMsg" class="progress-msg" style="font-size:0.85em;color:#666;margin-top:5px;">Preparing download...</p>
+                </div>
+
+                <p style="font-size:0.9em;color:#666;">
+                    <strong>Steps:</strong>
+                </p>
+                <ol style="font-size:0.9em;color:#333;margin-left:20px;">
+                    <li style="margin-bottom:10px;">Click "Download" below</li>
+                    <li style="margin-bottom:10px;">Open Downloads folder</li>
+                    <li style="margin-bottom:10px;">Double-click the <code style="background:#f0f0f0;padding:2px 4px;border-radius:2px;">.vbs</code> file</li>
+                    <li style="margin-bottom:10px;">Click OK on the success message</li>
+                    <li style="margin-bottom:10px;">Restart VS Code</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="modal-footer" style="display:flex;gap:10px;justify-content:flex-end;padding:15px;border-top:1px solid #eee;">
+            <button class="btn btn-secondary" id="installModalCancel">Cancel</button>
+            
+            <!-- Command Method Button -->
+            <button class="btn btn-primary" id="installCommandBtn" style="display:flex;align-items:center;gap:5px;">
+                ✓ Copied!
+            </button>
+            
+            <!-- Download Method Button -->
+            <button class="btn btn-primary" id="installModalSubmit" style="display:none;">
+                ⬇️ Download
+            </button>
+        </div>
+    </div>
+</div>
+
+<style>
+.install-tabs button {
+    transition: all 0.2s ease;
+}
+.install-tabs button:hover {
+    opacity: 0.8;
+}
+.command-box {
+    user-select: all;
+}
+.btn {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 0.9em;
+    transition: all 0.2s ease;
+}
+.btn-primary {
+    background: #007acc;
+    color: white;
+}
+.btn-primary:hover {
+    background: #005a9e;
+}
+.btn-secondary {
+    background: #e0e0e0;
+    color: #333;
+}
+.btn-secondary:hover {
+    background: #d0d0d0;
+}
+</style>

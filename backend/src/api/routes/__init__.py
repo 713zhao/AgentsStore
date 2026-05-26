@@ -19,24 +19,39 @@ def include_routes():
     Register all sub-routers.
     Called from main.py during app startup.
     """
-    # Import route modules (will be created in Phase 3-5)
+    # Test route (for debugging)
+    try:
+        from .test import router as test_routes
+        api_router.include_router(test_routes, prefix="/test", tags=["Test"])
+        print("[Routes] ✓ Test routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import test routes: {e}")
+    
+    # Import auth routes
     try:
         from .auth import router as auth_routes
         api_router.include_router(auth_routes, prefix="/auth", tags=["Authentication"])
-    except ImportError:
-        pass  # Route not implemented yet
+        print("[Routes] ✓ Auth routes registered")
+    except Exception as e:
+        print(f"[Routes] ✗ Failed to import auth routes: {e}")
+        import traceback
+        traceback.print_exc()
 
+    # Import agents routes
     try:
         from .agents import router as agents_routes
         api_router.include_router(agents_routes, prefix="/agents", tags=["Agents"])
-    except ImportError:
-        pass
+        print("[Routes] ✓ Agents routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import agents routes: {e}")
 
+    # Import users routes
     try:
         from .users import router as users_routes
         api_router.include_router(users_routes, prefix="/users", tags=["Users"])
-    except ImportError:
-        pass
+        print("[Routes] ✓ Users routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import users routes: {e}")
 
     try:
         from .installation import router as install_routes

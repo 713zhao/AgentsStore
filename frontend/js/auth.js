@@ -1,106 +1,104 @@
 /**
- * Authentication module (T033, T034, T036)
- * Handles: login form, register form, logout, session timeout, token storage
+ * Authentication module
+ * Handles: login, register, logout, session timeout, token storage
+ *
+ * Loaded as a plain <script> (no ES modules) so functions are global.
+ * Token key "auth_token" matches app.js storage conventions.
  */
 
-const AUTH_TOKEN_KEY = "agent_mgr_token";
-const AUTH_USER_KEY = "agent_mgr_user";
-const SESSION_TIMEOUT_HOURS = 24;
-const SESSION_WARNING_MINUTES = 30;
+// ─── Constants ───────────────────────────────────────────────────────────────
 
-// ============================================================
-// Token Storage
-// ============================================================
+const _AUTH_TOKEN_KEY = "auth_token";
+const _AUTH_USER_KEY  = "auth_user";
+const _SESSION_WARN_MINUTES = 30;
 
-export function saveAuth(token, userId, expiresIn, remember = false) {
+// Detect backend URL - use same hostname as frontend but with backend port 8001
+const _API_BASE = `http://${window.location.hostname}:8001/api`;
+
+console.log("[Auth] API Base URL:", _API_BASE);
+
+// ─── Token Storage ───────────────────────────────────────────────────────────
+
+function saveAuth(token, userId, username, expiresIn, remember) {
     const storage = remember ? localStorage : sessionStorage;
     const expiresAt = Date.now() + expiresIn * 1000;
-    storage.setItem(AUTH_TOKEN_KEY, token);
-    storage.setItem(AUTH_USER_KEY, JSON.stringify({ userId, expiresAt }));
+    storage.setItem(_AUTH_TOKEN_KEY, token);
+    storage.setItem(_AUTH_USER_KEY, JSON.stringify({ userId, username, expiresAt }));
+    // Keep app.js compatible keys
+    storage.setItem("user_id", userId);
+    storage.setItem("auth_username", username);
 }
 
-export function getToken() {
-    return localStorage.getItem(AUTH_TOKEN_KEY) || sessionStorage.getItem(AUTH_TOKEN_KEY);
+function getToken() {
+    return localStorage.getItem(_AUTH_TOKEN_KEY) || sessionStorage.getItem(_AUTH_TOKEN_KEY);
 }
 
-export function getUserInfo() {
-    const raw = localStorage.getItem(AUTH_USER_KEY) || sessionStorage.getItem(AUTH_USER_KEY);
+function getAuthUser() {
+    const raw = localStorage.getItem(_AUTH_USER_KEY) || sessionStorage.getItem(_AUTH_USER_KEY);
     if (!raw) return null;
-    try {
-        return JSON.parse(raw);
-    } catch {
-        return null;
-    }
+    try { return JSON.parse(raw); } catch { return null; }
 }
 
-export function isAuthenticated() {
+function isAuthenticated() {
     const token = getToken();
-    const info = getUserInfo();
+    const info  = getAuthUser();
     if (!token || !info) return false;
-    if (info.expiresAt && Date.now() > info.expiresAt) {
-        clearAuth();
-        return false;
-    }
+    if (info.expiresAt && Date.now() > info.expiresAt) { clearAuth(); return false; }
     return true;
 }
 
-export function clearAuth() {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
-    localStorage.removeItem(AUTH_USER_KEY);
-    sessionStorage.removeItem(AUTH_TOKEN_KEY);
-    sessionStorage.removeItem(AUTH_USER_KEY);
+function clearAuth() {
+    [localStorage, sessionStorage].forEach(s => {
+        s.removeItem(_AUTH_TOKEN_KEY);
+        s.removeItem(_AUTH_USER_KEY);
+        s.removeItem("auth_token");
+        s.removeItem("user_id");
+        s.removeItem("auth_username");
+    });
 }
 
-// ============================================================
-// API Calls
-// ============================================================
+// ─── API helpers ─────────────────────────────────────────────────────────────
 
-const API_BASE = "/api";
-
-async function apiPost(endpoint, body) {
-    const res = await fetch(`${API_BASE}${endpoint}`, {
+async function _apiPost(endpoint, body) {
+    const url = `${_API_BASE}${endpoint}`;
+    console.log("[Auth] POST request to:", url);
+    const res = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.detail || data.error || `Request failed: ${res.status}`);
+        console.error("[Auth] Request failed:", res.status, data);
+        const err = new Error(data.detail || data.error || `Request failed: ${res.status}`);
+        err.status = res.status;
+        err.detail = data.detail;
+        throw err;
     }
     return data;
 }
 
-// ============================================================
-// Login
-// ============================================================
+// ─── Auth Actions ─────────────────────────────────────────────────────────────
 
-export async function login(email, password, remember = false) {
-    const data = await apiPost("/auth/login", { email, password });
-    saveAuth(data.token, data.user_id, data.expires_in, remember);
+async function authLogin(identifier, password, remember) {
+    const data = await _apiPost("/auth/login", { identifier, password });
+    saveAuth(data.token, data.user_id, data.username, data.expires_in, !!remember);
     return data;
 }
 
-// ============================================================
-// Register
-// ============================================================
-
-export async function register(email, password, username = "") {
+async function authRegister(email, password, username) {
     const body = { email, password };
     if (username) body.username = username;
-    const data = await apiPost("/auth/register", body);
-    saveAuth(data.token, data.user_id, data.expires_in, false);
+    const data = await _apiPost("/auth/register", body);
+    saveAuth(data.token, data.user_id, data.username, data.expires_in, false);
     return data;
 }
 
-// ============================================================
-// Logout (T034)
-// ============================================================
-
-export async function logout() {
+async function authLogout() {
     const token = getToken();
     if (token) {
         try {
-            await fetch(`${API_BASE}/auth/logout`, {
+            await fetch(`${_API_BASE}/auth/logout`, {
                 method: "POST",
                 headers: {
                     "Content-Type": "application/json",
@@ -108,278 +106,328 @@ export async function logout() {
                 },
                 body: JSON.stringify({ token }),
             });
-        } catch {
-            // Swallow network errors — always clear local state
-        }
+        } catch { /* swallow — always clear local state */ }
     }
     clearAuth();
     window.location.href = "/pages/login.html";
 }
 
-// ============================================================
-// Session Timeout Check (T036)
-// ============================================================
+// ─── Validation ───────────────────────────────────────────────────────────────
 
-let _warningShown = false;
-let _timeoutInterval = null;
-
-export function startSessionWatch() {
-    if (_timeoutInterval) return;
-
-    _timeoutInterval = setInterval(() => {
-        if (!isAuthenticated()) {
-            stopSessionWatch();
-            _handleExpiredSession();
-            return;
-        }
-
-        const info = getUserInfo();
-        if (!info?.expiresAt) return;
-
-        const remainingMs = info.expiresAt - Date.now();
-        const warningThresholdMs = SESSION_WARNING_MINUTES * 60 * 1000;
-
-        if (remainingMs <= 0) {
-            stopSessionWatch();
-            _handleExpiredSession();
-        } else if (remainingMs <= warningThresholdMs && !_warningShown) {
-            _warningShown = true;
-            _showSessionWarning(Math.ceil(remainingMs / 60000));
-        }
-    }, 60_000); // check every minute
+function validateEmail(email) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export function stopSessionWatch() {
-    if (_timeoutInterval) {
-        clearInterval(_timeoutInterval);
-        _timeoutInterval = null;
-    }
+/** Must be a valid email from @aumovio.com */
+function validateAumovioEmail(email) {
+    return /^[^\s@]+@aumovio\.com$/i.test(email);
 }
 
-function _handleExpiredSession() {
+function validatePassword(password) {
+    const errors = [];
+    if (password.length < 8)     errors.push("at least 8 characters");
+    if (!/[A-Z]/.test(password)) errors.push("one uppercase letter");
+    if (!/[a-z]/.test(password)) errors.push("one lowercase letter");
+    if (!/[0-9]/.test(password)) errors.push("one digit");
+    return errors;
+}
+
+function getPasswordStrength(password) {
+    const e = validatePassword(password);
+    if (e.length === 0) return { level: "strong", label: "Strong ✓" };
+    if (e.length <= 1)  return { level: "medium", label: "Medium" };
+    return { level: "weak", label: "Weak" };
+}
+
+// ─── Session Watch ────────────────────────────────────────────────────────────
+
+let _sessionInterval = null;
+
+function startSessionWatch() {
+    if (_sessionInterval) return;
+    _sessionInterval = setInterval(() => {
+        if (!isAuthenticated()) { stopSessionWatch(); _onSessionExpired(); }
+    }, 60_000);
+}
+
+function stopSessionWatch() {
+    clearInterval(_sessionInterval);
+    _sessionInterval = null;
+}
+
+function _onSessionExpired() {
     clearAuth();
     alert("Your session has expired. Please sign in again.");
     window.location.href = "/pages/login.html?reason=expired";
 }
 
-function _showSessionWarning(minutesLeft) {
-    const confirmed = confirm(
-        `Your session will expire in ${minutesLeft} minute${minutesLeft > 1 ? "s" : ""}.\n\nClick OK to stay signed in, or Cancel to sign out.`
-    );
-    if (confirmed) {
-        _refreshToken().then(() => { _warningShown = false; }).catch(() => logout());
-    } else {
-        logout();
-    }
+// ─── UI helpers ───────────────────────────────────────────────────────────────
+
+function _showFieldError(id, msg) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = msg; el.style.display = "block"; }
 }
 
-async function _refreshToken() {
-    const token = getToken();
-    if (!token) return;
+function _clearFieldError(id) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = ""; el.style.display = "none"; }
+}
 
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`,
-        },
+function _clearAllErrors() {
+    document.querySelectorAll(".field-error").forEach(el => {
+        el.textContent = ""; el.style.display = "none";
     });
-
-    if (res.ok) {
-        const data = await res.json();
-        const info = getUserInfo();
-        saveAuth(data.token, data.user_id, data.expires_in, Boolean(localStorage.getItem(AUTH_TOKEN_KEY)));
-    } else {
-        clearAuth();
-        window.location.href = "/pages/login.html?reason=refresh_failed";
-    }
+    document.querySelectorAll(".form-error").forEach(el => {
+        el.textContent = ""; el.style.display = "none";
+    });
 }
 
-// ============================================================
-// Form Validation
-// ============================================================
-
-export function validateEmail(email) {
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+function _showFormError(id, msg) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = msg; el.style.display = "block"; }
 }
 
-export function validatePassword(password) {
-    const errors = [];
-    if (password.length < 8) errors.push("At least 8 characters");
-    if (!/[A-Z]/.test(password)) errors.push("At least one uppercase letter");
-    if (!/[a-z]/.test(password)) errors.push("At least one lowercase letter");
-    if (!/[0-9]/.test(password)) errors.push("At least one digit");
-    return errors;
+function _setBusy(btnId, busy, defaultLabel) {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.disabled = busy;
+    btn.textContent = busy ? "Please wait…" : defaultLabel;
 }
 
-export function getPasswordStrength(password) {
-    const errors = validatePassword(password);
-    if (errors.length === 0) return { level: "strong", label: "Strong" };
-    if (errors.length <= 1) return { level: "medium", label: "Medium" };
-    return { level: "weak", label: "Weak" };
-}
+// ─── Login Page Init ──────────────────────────────────────────────────────────
 
-// ============================================================
-// Login Page Initialization
-// ============================================================
-
-function initLoginPage() {
-    const loginForm = document.getElementById("loginForm");
+function _initLoginPage() {
+    const loginForm    = document.getElementById("loginForm");
     const registerForm = document.getElementById("registerForm");
-    const switchToRegister = document.getElementById("switchToRegister");
-    const switchToLogin = document.getElementById("switchToLogin");
-    const switchWrap = document.getElementById("switchToLoginWrap");
-    const authHeader = document.querySelector(".auth-header p");
+    if (!loginForm && !registerForm) return; // not on auth page
 
-    // If already authenticated, redirect to home
-    if (isAuthenticated()) {
-        window.location.href = "/";
-        return;
-    }
+    if (isAuthenticated()) { window.location.href = "/"; return; }
 
-    // Check URL params for messages
     const params = new URLSearchParams(window.location.search);
     if (params.get("reason") === "expired") {
-        showFormError("loginForm", "Your session expired. Please sign in again.");
+        _showFormError("formError", "Your session expired. Please sign in again.");
     }
 
     // Toggle password visibility
-    document.querySelectorAll(".toggle-password").forEach((btn) => {
+    document.querySelectorAll(".toggle-password").forEach(btn => {
         btn.addEventListener("click", () => {
             const input = btn.previousElementSibling;
-            input.type = input.type === "password" ? "text" : "password";
+            if (input && input.tagName === "INPUT") {
+                input.type = input.type === "password" ? "text" : "password";
+                btn.textContent = input.type === "password" ? "👁" : "🙈";
+            }
         });
     });
 
-    // Switch to register form
-    switchToRegister?.addEventListener("click", (e) => {
-        e.preventDefault();
-        loginForm.style.display = "none";
-        registerForm.style.display = "block";
-        switchWrap.style.display = "block";
-        if (authHeader) authHeader.style.display = "none";
-        document.querySelector("h1").textContent = "Create Account";
-    });
+    // ── Signup: reveal extra fields when email is a valid @aumovio.com ───────
+    const regEmailInput         = document.getElementById("regEmail");
+    const regUsernameGroup      = document.getElementById("regUsernameGroup");
+    const regPasswordGroup      = document.getElementById("regPasswordGroup");
+    const regPasswordConfirmGrp = document.getElementById("regPasswordConfirmGroup");
+    const regUsernameInput      = document.getElementById("regUsername");
+    const regSubmitBtn          = document.getElementById("regSubmitBtn");
+    let   _usernameManuallyChanged = false;
 
-    // Switch back to login
-    switchToLogin?.addEventListener("click", (e) => {
-        e.preventDefault();
-        registerForm.style.display = "none";
-        loginForm.style.display = "block";
-        switchWrap.style.display = "none";
-        if (authHeader) authHeader.style.display = "block";
-        document.querySelector("h1").textContent = "Sign In";
-    });
+    function _evaluateRegEmail() {
+        const email = regEmailInput ? regEmailInput.value.trim() : "";
+        _clearFieldError("regEmailError");
+        if (!email)                    { _hideRegExtras(); return; }
+        if (!validateEmail(email))     { _showFieldError("regEmailError", "Please enter a valid email address."); _hideRegExtras(); return; }
+        if (!validateAumovioEmail(email)) { _showFieldError("regEmailError", "Only @aumovio.com email addresses are accepted."); _hideRegExtras(); return; }
+        // Valid — show username and password fields
+        [regUsernameGroup, regPasswordGroup, regPasswordConfirmGrp].forEach(g => { if (g) g.style.display = "block"; });
+        if (regSubmitBtn) regSubmitBtn.disabled = false;
+        if (regUsernameInput && !_usernameManuallyChanged) {
+            regUsernameInput.value = email.split("@")[0];
+        }
+    }
+
+    function _hideRegExtras() {
+        [regUsernameGroup, regPasswordGroup, regPasswordConfirmGrp].forEach(g => { if (g) g.style.display = "none"; });
+        if (regSubmitBtn) regSubmitBtn.disabled = true;
+    }
+
+    if (regEmailInput) {
+        regEmailInput.addEventListener("input",  _evaluateRegEmail);
+        regEmailInput.addEventListener("change", _evaluateRegEmail);
+    }
+    if (regUsernameInput) {
+        regUsernameInput.addEventListener("input", () => { _usernameManuallyChanged = true; });
+    }
 
     // Password strength indicator
-    document.getElementById("regPassword")?.addEventListener("input", (e) => {
-        const strength = getPasswordStrength(e.target.value);
-        const indicator = document.getElementById("passwordStrength");
-        if (indicator) {
-            indicator.textContent = e.target.value ? `Strength: ${strength.label}` : "";
-            indicator.className = `password-strength strength-${strength.level}`;
-        }
-    });
+    const regPasswordInput = document.getElementById("regPassword");
+    if (regPasswordInput) {
+        regPasswordInput.addEventListener("input", () => {
+            const strength  = getPasswordStrength(regPasswordInput.value);
+            const indicator = document.getElementById("passwordStrength");
+            if (indicator) {
+                indicator.textContent = regPasswordInput.value ? `Strength: ${strength.label}` : "";
+                indicator.className   = `password-strength strength-${strength.level}`;
+            }
+        });
+    }
 
-    // Login form submission
-    loginForm?.addEventListener("submit", async (e) => {
+    // ── Switch helpers ────────────────────────────────────────────────────────
+    function _switchToRegister(prefillEmail, prefillUsername) {
+        if (loginForm)    loginForm.style.display    = "none";
+        if (registerForm) registerForm.style.display = "block";
+        const wrap   = document.getElementById("switchToLoginWrap");
+        const hdrP   = document.querySelector(".auth-header p");
+        const h1     = document.querySelector("h1");
+        if (wrap) wrap.style.display  = "block";
+        if (hdrP) hdrP.style.display  = "none";
+        if (h1)   h1.textContent      = "Create Account";
+        _usernameManuallyChanged = false;
+
+        if (prefillEmail && regEmailInput) {
+            regEmailInput.value = prefillEmail;
+            _evaluateRegEmail();
+            if (prefillUsername && regUsernameInput) {
+                regUsernameInput.value = prefillUsername;
+                _usernameManuallyChanged = true;
+            }
+        }
+    }
+
+    function _switchToLogin() {
+        if (registerForm) registerForm.style.display = "none";
+        if (loginForm)    loginForm.style.display    = "block";
+        const wrap = document.getElementById("switchToLoginWrap");
+        const hdrP = document.querySelector(".auth-header p");
+        const h1   = document.querySelector("h1");
+        if (wrap) wrap.style.display = "none";
+        if (hdrP) hdrP.style.display = "block";
+        if (h1)   h1.textContent     = "Sign In";
+    }
+
+    document.getElementById("switchToRegister")?.addEventListener("click", e => { e.preventDefault(); _switchToRegister(); });
+    document.getElementById("switchToLogin")?.addEventListener("click",    e => { e.preventDefault(); _switchToLogin(); });
+
+    // ── Login form submission ─────────────────────────────────────────────────
+    loginForm?.addEventListener("submit", async e => {
         e.preventDefault();
-        clearErrors();
-        const email = document.getElementById("email").value.trim();
-        const password = document.getElementById("password").value;
-        const remember = document.getElementById("rememberMe").checked;
+        _clearAllErrors();
 
-        if (!validateEmail(email)) {
-            showFieldError("emailError", "Please enter a valid email address");
-            return;
-        }
-        if (!password) {
-            showFieldError("passwordError", "Password is required");
-            return;
-        }
+        const identifier = (document.getElementById("loginId")?.value || "").trim();
+        const password   = (document.getElementById("password")?.value || "");
+        const remember   = document.getElementById("rememberMe")?.checked || false;
 
-        setSubmitting("submitBtn", true);
+        if (!identifier) { _showFieldError("loginIdError", "Please enter your email or username."); return; }
+        if (!password)   { _showFieldError("passwordError", "Password is required."); return; }
+
+        _setBusy("submitBtn", true, "Sign In");
         try {
-            await login(email, password, remember);
-            window.location.href = "/";
+            await authLogin(identifier, password, remember);
+            window.location.href = "/pages/manager.html";
         } catch (err) {
-            showFormError("formError", err.message || "Sign in failed. Please try again.");
+            if (err.status === 404 && err.detail === "USER_NOT_FOUND") {
+                const isEmail   = identifier.includes("@");
+                const emailHint = isEmail ? identifier : "";
+                const userHint  = !isEmail ? identifier : "";
+                _showFormError("formError", `No account found for "${identifier}". Switching to Sign Up…`);
+                setTimeout(() => { _clearAllErrors(); _switchToRegister(emailHint, userHint); }, 1400);
+            } else {
+                _showFormError("formError", err.message || "Sign in failed. Please try again.");
+            }
         } finally {
-            setSubmitting("submitBtn", false);
+            _setBusy("submitBtn", false, "Sign In");
         }
     });
 
-    // Register form submission
-    registerForm?.addEventListener("submit", async (e) => {
+    // ── Register form submission ──────────────────────────────────────────────
+    registerForm?.addEventListener("submit", async e => {
         e.preventDefault();
-        clearErrors();
-        const username = document.getElementById("regUsername").value.trim();
-        const email = document.getElementById("regEmail").value.trim();
-        const password = document.getElementById("regPassword").value;
+        _clearAllErrors();
 
-        if (!validateEmail(email)) {
-            showFieldError("regEmailError", "Please enter a valid email address");
+        const email    = (regEmailInput?.value    || "").trim();
+        const username = (regUsernameInput?.value || "").trim();
+        const password = regPasswordInput?.value  || "";
+        const confirm  = (document.getElementById("regPasswordConfirm")?.value || "");
+
+        if (!validateAumovioEmail(email)) {
+            _showFieldError("regEmailError", "Only @aumovio.com email addresses are accepted.");
             return;
         }
         const pwErrors = validatePassword(password);
         if (pwErrors.length > 0) {
-            showFieldError("regPasswordError", pwErrors.join(", "));
+            _showFieldError("regPasswordError", `Password must have: ${pwErrors.join(", ")}.`);
+            return;
+        }
+        if (password !== confirm) {
+            _showFieldError("regPasswordConfirmError", "Passwords do not match.");
             return;
         }
 
-        setSubmitting("regSubmitBtn", true);
+        _setBusy("regSubmitBtn", true, "Create Account");
         try {
-            await register(email, password, username);
+            await authRegister(email, password, username);
+            // Token stored — redirect to home (auto-login)
             window.location.href = "/";
         } catch (err) {
-            showFormError("regFormError", err.message || "Registration failed. Please try again.");
+            _showFormError("regFormError", err.message || "Registration failed. Please try again.");
         } finally {
-            setSubmitting("regSubmitBtn", false);
+            _setBusy("regSubmitBtn", false, "Create Account");
         }
     });
-}
 
-// ============================================================
-// UI Helpers
-// ============================================================
-
-function showFieldError(elementId, message) {
-    const el = document.getElementById(elementId);
-    if (el) { el.textContent = message; el.style.display = "block"; }
-}
-
-function showFormError(formId, message) {
-    const el = document.getElementById(formId) || document.getElementById(formId.replace("Form", "FormError"));
-    const errEl = document.getElementById(
-        formId === "loginForm" ? "formError" : "regFormError"
-    ) || document.getElementById(formId);
-    if (errEl) { errEl.textContent = message; errEl.style.display = "block"; }
-}
-
-function clearErrors() {
-    document.querySelectorAll(".field-error").forEach((el) => {
-        el.textContent = "";
-        el.style.display = "none";
-    });
-    document.querySelectorAll(".form-error").forEach((el) => {
-        el.textContent = "";
-        el.style.display = "none";
-    });
-}
-
-function setSubmitting(btnId, submitting) {
-    const btn = document.getElementById(btnId);
-    if (!btn) return;
-    btn.disabled = submitting;
-    btn.textContent = submitting ? "Please wait..." : btn.dataset.label || btn.textContent;
-    if (!btn.dataset.label && !submitting) {
-        btn.textContent = btnId === "submitBtn" ? "Sign In" : "Create Account";
+    // Open register mode if URL requests it
+    if (params.get("mode") === "register") {
+        _switchToRegister(params.get("email") || "", params.get("username") || "");
     }
 }
 
-// Auto-initialize when on the login page
-if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", initLoginPage);
-} else {
-    initLoginPage();
+// ─── Nav Bar Init (runs on every page that has #authNavBtn / #managerLink) ───
+
+function _initNavBar() {
+    const authNavBtn  = document.getElementById('authNavBtn');
+    const managerLink = document.getElementById('managerLink');
+    if (!authNavBtn && !managerLink) return;
+
+    const loggedIn = isAuthenticated();
+    const user     = getAuthUser();
+    const username = (user && user.username) ? user.username : '';
+    const initial  = username ? username[0].toUpperCase() : '?';
+
+    if (authNavBtn) {
+        if (loggedIn) {
+            authNavBtn.innerHTML = `<span class="user-avatar" title="${_escHtml(username)}">${initial}</span>`;
+            authNavBtn.onclick = (e) => { e.preventDefault(); clearAuth(); window.location.href = '/pages/login.html'; };
+        } else {
+            authNavBtn.textContent = 'Sign In';
+            authNavBtn.onclick = (e) => { e.preventDefault(); window.location.href = '/pages/login.html'; };
+        }
+    }
+    if (managerLink) {
+        managerLink.style.display = loggedIn ? 'inline' : 'none';
+    }
 }
+
+function _escHtml(s) {
+    return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// ─── Public AuthService (consumed by agent-list.js and other modules) ────────
+
+window.AuthService = {
+    getToken,
+    getAuthUser,
+    isAuthenticated,
+    clearAuth,
+    saveAuth,
+    authLogin,
+    authRegister,
+    authLogout,
+};
+
+// Auto-initialize when DOM is ready
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => {
+        _initNavBar();
+        _initLoginPage();
+    });
+} else {
+    _initNavBar();
+    _initLoginPage();
+}
+

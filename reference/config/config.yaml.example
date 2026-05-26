@@ -1,0 +1,55 @@
+# VIO API Configuration - EXAMPLE
+# Copy this file to config.yaml and fill in your actual values
+
+vio:
+  # VIO API base URL
+  base_url: "https://vio.automotive-wan.com:446"
+  
+  # VIO API Token
+  # IMPORTANT: Replace with your actual API token
+  api_token: "YOUR_API_TOKEN_HERE"
+  
+  # Default headers for VIO API
+  headers:
+    useLegacyCompletionsEndpoint: "false"
+    X-Tenant-ID: "default_tenant"
+  
+  # Embedding model to use
+  embedding_model: "amazon.titan-embed-text-v2:0"
+
+# RAG Configuration
+rag:
+  # Characters per chunk when splitting documents
+  chunk_size: 1000
+  
+  # Overlap between chunks in characters
+  chunk_overlap: 200
+  
+  # Number of top chunks to retrieve for context
+  top_k: 5
+  
+  # Directory for uploaded files
+  uploads_dir: "uploads"
+  
+  # Knowledge base metadata file
+  metadata_file: "uploads/knowledge_base.json"
+
+# Git Configuration
+git:
+  # Default repository path for auto-updates
+  default_repo_path: "knowledge_repo"
+  
+  # Auto-update interval in seconds (default: 5 minutes)
+  update_interval: 300
+
+# Application Configuration
+app:
+  # Server settings
+  server_name: "0.0.0.0"
+  server_port: 7860
+  
+  # Enable/disable features
+  enable_git_updates: true
+  
+  # Default model name
+  default_model_name: "ExpertChatbot"

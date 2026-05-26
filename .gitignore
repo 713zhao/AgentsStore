@@ -5,3 +5,8 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .DS_Store
+backend/config/config.yaml
+backend/data/
+*.log
+*_err.log
+frontend/serve.py

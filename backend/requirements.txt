@@ -1,17 +1,18 @@
 # FastAPI Web Framework
-fastapi==0.104.1
-uvicorn[standard]==0.24.0
-pydantic==2.5.0
-pydantic-settings==2.1.0
+fastapi>=0.110.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.6.0
+pydantic-settings>=2.2.0
 
 # Database
 sqlalchemy==2.0.23
 psycopg[binary]==3.1.14
+aiosqlite>=0.19.0
 alembic==1.12.1
 
 # Authentication & Security
 bcrypt==4.1.1
-PyJWT==2.8.1
+PyJWT==2.12.1
 python-multipart==0.0.6
 
 # External APIs
@@ -20,6 +21,12 @@ sendgrid==6.10.0
 
 # Caching & Rate Limiting
 redis==5.0.1
+
+# VIO Client Dependencies
+pyyaml>=6.0.1
+numpy>=1.26.0
+python-dotenv
+python-certifi-win32
 
 # Testing
 pytest==7.4.3

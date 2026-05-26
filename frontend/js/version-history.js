@@ -6,7 +6,7 @@
 (function (global) {
     'use strict';
 
-    const API_BASE = '/api/agents';
+    const API_BASE = `http://${window.location.hostname}:8001/api/agents`;
 
     async function loadVersionHistory(agentId) {
         if (!agentId) return;

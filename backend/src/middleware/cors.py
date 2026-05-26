@@ -17,7 +17,11 @@ def setup_cors(app: FastAPI) -> None:
             "https://agentmanager.dev",
             "https://www.agentmanager.dev",
             "http://localhost:3000",
+            "http://127.0.0.1:3000",
             "http://localhost:8000",
+            "http://127.0.0.1:8000",
+            "http://localhost:8001",
+            "http://127.0.0.1:8001",
         ]
 
     app.add_middleware(
@@ -32,6 +36,6 @@ def setup_cors(app: FastAPI) -> None:
             "Origin",
             "X-Requested-With",
         ],
-        expose_headers=["X-Total-Count", "X-Page", "X-Limit"],
+        expose_headers=["X-Total-Count", "X-Page", "X-Limit", "Content-Disposition", "Content-Type"],
         max_age=86400,  # 24 hours preflight cache
     )

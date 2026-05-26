@@ -1,39 +1,46 @@
 /**
  * install.js (T062)
- * Sends POST /api/agents/{id}/install and returns the result.
+ * Downloads agent ZIP file and triggers browser download.
  *
  * Exposes: window.Install.triggerInstall(agentId, scope) → Promise<result>
+ *          (scope param preserved for compatibility but not used for direct ZIP download)
  *
  * Requires the user to be signed in (auth_token in localStorage).
  */
 (function (window) {
     'use strict';
 
-    var API_BASE = '/api';
+    // Detect API base URL using same hostname as frontend but with backend port 8001
+    var API_BASE = `http://${window.location.hostname}:8001/api`;
 
     /**
-     * Trigger an installation.
+     * Trigger an installation by downloading the agent ZIP.
      *
      * @param {string} agentId  UUID of the agent to install.
-     * @param {string} scope    'global' | 'project'
-     * @returns {Promise<{installation_id: string, scope: string, status: string, script_url: string}>}
+     * @param {string} scope    'global' | 'project' (scope param preserved for modal compatibility)
+     * @returns {Promise<{agent_id: string, download_filename: string, message: string}>}
      */
     function triggerInstall(agentId, scope) {
+        console.log('triggerInstall called with agentId:', agentId, 'scope:', scope);
         var token = localStorage.getItem('auth_token');
-        if (!token) {
-            return Promise.reject(new Error('You must be signed in to install agents.'));
+        console.log('Auth token available:', !!token);
+
+        var url = API_BASE + '/agents/' + encodeURIComponent(agentId) + '/download';
+        console.log('Download URL:', url);
+
+        var headers = {
+            'Accept': 'application/zip',
+        };
+        // Include auth token if available (but don't require it)
+        if (token) {
+            headers['Authorization'] = 'Bearer ' + token;
         }
 
-        var url = API_BASE + '/agents/' + encodeURIComponent(agentId) + '/install';
-
         return fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer ' + token,
-            },
-            body: JSON.stringify({ scope: scope }),
+            method: 'GET',
+            headers: headers,
         }).then(function (res) {
+            console.log('Response status:', res.status);
             if (res.status === 401) {
                 return Promise.reject(new Error('Session expired. Please sign in again.'));
             }
@@ -41,11 +48,50 @@
                 return Promise.reject(new Error('Agent not found.'));
             }
             if (!res.ok) {
-                return res.json().catch(function () { return {}; }).then(function (body) {
-                    throw new Error(body.detail || ('Request failed: ' + res.status));
+                return res.text().catch(function () { return 'Unknown error'; }).then(function (body) {
+                    console.error('Fetch error response:', body);
+                    throw new Error(body || ('Request failed: ' + res.status));
                 });
             }
-            return res.json();
+            // Get filename from Content-Disposition header
+            var contentDisposition = res.headers.get('content-disposition');
+            console.log('Content-Disposition header:', contentDisposition);
+            var filename = 'agent.zip';
+            if (contentDisposition) {
+                var matches = /filename="?([^"]+)"?/.exec(contentDisposition);
+                if (matches && matches[1]) {
+                    filename = matches[1];
+                    console.log('Extracted filename:', filename);
+                }
+            }
+            return res.blob().then(function (blob) {
+                console.log('Blob created, size:', blob.size);
+                return { blob: blob, filename: filename };
+            });
+        }).then(function (result) {
+            console.log('Blob received, size:', result.blob.size, 'filename:', result.filename);
+            // Trigger browser download
+            var url = window.URL.createObjectURL(result.blob);
+            console.log('Object URL created:', url);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = result.filename;
+            document.body.appendChild(a);
+            console.log('Triggering download click...');
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+            console.log('Download triggered');
+
+            // Return result for modal feedback
+            return {
+                agent_id: agentId,
+                download_filename: result.filename,
+                message: 'Download started. Extract to your .copilot folder.'
+            };
+        }).catch(function (err) {
+            console.error('Install error:', err);
+            throw err;
         });
     }
 
