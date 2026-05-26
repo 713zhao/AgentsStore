@@ -467,6 +467,115 @@ End If
     return vbs_script
 
 
+@router.get("/{agent_id}/install-command")
+async def get_installation_command(
+    agent_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return a one-liner PowerShell command that users can copy-paste to install the agent.
+    This is the fastest installation method - no downloads, no double-clicking required.
+    
+    Command format:
+    irm 'http://backend:port/api/agents/{id}/install-script' | iex
+    
+    This downloads and executes the installation script in one operation.
+    """
+    from fastapi.responses import PlainTextResponse
+    from ...config import settings
+    
+    # Get agent to verify it exists
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+    else:
+        svc = AgentService(db)
+        agent = await svc.get_agent_by_id(agent_id)
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+    
+    # Generate the one-liner command
+    # Note: Using 172.23.96.1 will be replaced by client-side detection
+    base_url = "http://${window.location.hostname}:8001"  # Placeholder for client-side replacement
+    command = f"irm '{base_url}/api/agents/{agent_id}/install-script' | iex"
+    
+    # Return as plain text so it can be easily copied
+    return PlainTextResponse(command)
+
+
+@router.get("/{agent_id}/install-script")
+async def get_installation_script(
+    agent_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Return a PowerShell installation script that can be piped directly to Invoke-Expression (iex).
+    This script downloads and installs the agent without requiring file downloads.
+    
+    Usage: irm 'http://backend:port/api/agents/{id}/install-script' | iex
+    """
+    from fastapi.responses import PlainTextResponse
+    from ...config import settings
+    
+    # Get agent
+    if settings.storage_backend == "json":
+        from ...services.mock_data_service import MockAgentData
+        agent = MockAgentData.get_agent_by_id(str(agent_id))
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        agent_dict = agent
+        agent_id_str = str(agent_id)
+    else:
+        svc = AgentService(db)
+        agent = await svc.get_agent_by_id(agent_id)
+        if not agent:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        agent_dict = agent
+        agent_id_str = str(agent_id)
+    
+    agent_name = agent_dict.get("name") if isinstance(agent_dict, dict) else agent_dict.name
+    agent_slug = agent_dict.get("slug") if isinstance(agent_dict, dict) else agent_dict.slug
+    agent_content = agent_dict.get("manual") if isinstance(agent_dict, dict) else (agent_dict.manual or "# Agent Manual")
+    
+    # Generate PowerShell script for direct execution
+    ps_script = f"""
+# Auto-install script for: {agent_name} (ID: {agent_id_str})
+# Copy-paste this into PowerShell to install
+
+$$ProgressPreference = 'SilentlyContinue'  # Hide progress bars
+$$AgentsDir = "$$env:USERPROFILE\\.copilot\\agents"
+$$ToolsDir = "$$env:USERPROFILE\\.copilot\\tools"
+
+if (-not (Test-Path $$AgentsDir)) {{
+    New-Item -ItemType Directory -Force -Path $$AgentsDir | Out-Null
+}}
+
+if (-not (Test-Path $$ToolsDir)) {{
+    New-Item -ItemType Directory -Force -Path $$ToolsDir | Out-Null
+}}
+
+Write-Host "Installing {agent_name}..." -ForegroundColor Cyan
+
+$$AgentPath = Join-Path $$AgentsDir "{agent_slug}.agent.md"
+
+# Write agent content directly
+$$Content = @"
+{agent_content.replace('"', '`"')}
+"@
+
+Set-Content -Path $$AgentPath -Value $$Content -Encoding UTF8
+Write-Host "✓ Installed: $$AgentPath" -ForegroundColor Green
+
+Write-Host ""
+Write-Host "Installation complete!" -ForegroundColor Green
+Write-Host "Next: Restart VS Code to load {agent_slug}" -ForegroundColor Yellow
+"""
+    
+    return PlainTextResponse(ps_script)
+
+
 @router.post("/analyze", status_code=status.HTTP_200_OK)
 async def analyze_agent_file(
     agent_file: UploadFile = File(...),
