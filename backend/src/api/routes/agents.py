@@ -861,7 +861,46 @@ async def toggle_like(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
         return result
 
-    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Like feature requires database")
+    # SQLite / PostgreSQL path
+    agent_result = await db.execute(
+        select(Agent).where(Agent.id == agent_id, Agent.is_active == True)  # noqa: E712
+    )
+    agent = agent_result.scalar_one_or_none()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+
+    from ...models import UserAgentInteraction
+    interaction_result = await db.execute(
+        select(UserAgentInteraction).where(
+            UserAgentInteraction.user_id == user_id,
+            UserAgentInteraction.agent_id == agent_id,
+        )
+    )
+    interaction = interaction_result.scalar_one_or_none()
+
+    if interaction and interaction.is_favorite:
+        # Unlike
+        interaction.is_favorite = False
+        agent.like_count = max(0, (agent.like_count or 0) - 1)
+        liked = False
+    elif interaction:
+        # Re-like existing interaction
+        interaction.is_favorite = True
+        agent.like_count = (agent.like_count or 0) + 1
+        liked = True
+    else:
+        # First interaction
+        interaction = UserAgentInteraction(
+            user_id=user_id,
+            agent_id=agent_id,
+            is_favorite=True,
+        )
+        db.add(interaction)
+        agent.like_count = (agent.like_count or 0) + 1
+        liked = True
+
+    await db.commit()
+    return {"is_favorite": liked, "like_count": agent.like_count}
 
 
 @router.post("/{agent_id}/add", status_code=status.HTTP_201_CREATED)
@@ -951,6 +990,7 @@ async def remove_agent_from_collection(
     return {"message": "Removed from collection"}
 
 
+@router.get("/{agent_id}/comments", response_model=List[CommentResponse])
 async def list_comments(
     agent_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
