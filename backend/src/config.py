@@ -34,7 +34,12 @@ class Settings(BaseSettings):
     sendgrid_api_key: str = ""
     sendgrid_from_email: str = "noreply@agentsmanager.local"
 
-    # SMTP (Office 365)
+    # Microsoft Graph API (recommended for Office 365)
+    azure_tenant_id: str = ""
+    azure_client_id: str = ""
+    azure_client_secret: str = ""
+
+    # SMTP (Office 365) — fallback
     smtp_email: str = ""
     smtp_password: str = ""
     smtp_host: str = "smtp.office365.com"
