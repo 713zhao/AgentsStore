@@ -320,6 +320,15 @@ async def forgot_password(request_body: ForgotPasswordRequest, db: AsyncSession 
     )
 
     logger.info("Password reset requested", user_id=str(user.id))
+
+    # In debug mode, return the reset URL directly so it can be used without email delivery
+    if settings.debug:
+        reset_url = f"{email_svc._get_base_url()}/pages/reset-password.html?token={token_value}"
+        return {
+            "message": "If an account with that identifier exists, a reset link has been sent.",
+            "debug_reset_url": reset_url,
+        }
+
     return {"message": "If an account with that identifier exists, a reset link has been sent."}
 
 

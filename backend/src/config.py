@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     # SendGrid
     sendgrid_api_key: str = ""
     sendgrid_from_email: str = "noreply@agentsmanager.local"
+
+    # SMTP (Office 365)
+    smtp_email: str = ""
+    smtp_password: str = ""
+    smtp_host: str = "smtp.office365.com"
+    smtp_port: int = 587
+    app_base_url: str = "http://localhost:3000"
     
     # Application
     app_name: str = "VS Code Agent Manager"

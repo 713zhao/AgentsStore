@@ -1176,8 +1176,28 @@ function showSignInForm() {
             </div>
             <div id="signInFormErr" class="form-error" style="display:none"></div>
             <button type="submit" class="btn btn-primary" id="signInBtn">Sign In</button>
-            <p>Don't have an account? <a href="#" onclick="showSignUpForm(); return false;">Sign Up</a></p>
+            <p style="margin-top:0.75rem;text-align:center;font-size:0.85rem;">
+                <a href="#" id="forgotPwdLink" style="color:#6366f1;text-decoration:none;">Forgot password?</a>
+                &nbsp;·&nbsp;
+                Don't have an account? <a href="#" onclick="showSignUpForm(); return false;">Sign Up</a>
+            </p>
         </form>
+
+        <!-- Forgot password panel (hidden by default) -->
+        <div id="forgotPwdPanel" style="display:none">
+            <h2>Reset Password</h2>
+            <p style="color:var(--text-muted,#888);font-size:0.875rem;margin-bottom:1rem;">Enter your email or username and we'll send you a reset link.</p>
+            <div class="form-group">
+                <label>Email or Username</label>
+                <input type="text" id="forgotPwdInput" placeholder="e.g. john.zhao@aumovio.com" autocomplete="username">
+                <span class="field-error" id="forgotPwdErr" style="display:none"></span>
+            </div>
+            <div id="forgotPwdSuccess" style="display:none;background:rgba(34,197,94,.1);border:1px solid #22c55e;border-radius:6px;padding:.6rem .9rem;color:#22c55e;font-size:.85rem;margin-bottom:.75rem;"></div>
+            <div style="display:flex;gap:.75rem;justify-content:space-between;align-items:center;margin-top:.5rem;">
+                <a href="#" id="backToSignIn" style="font-size:.85rem;color:#6366f1;text-decoration:none;">&#8592; Back to Sign In</a>
+                <button class="btn btn-primary" id="forgotPwdSubmit">Send Reset Link</button>
+            </div>
+        </div>
     `;
 
     document.getElementById("signInForm").onsubmit = async (e) => {
@@ -1194,6 +1214,75 @@ function showSignInForm() {
         try { await signIn(id, pw); }
         finally { if (btn) { btn.disabled=false; btn.textContent="Sign In"; } }
     };
+
+    // Forgot password flow
+    const forgotLink  = document.getElementById("forgotPwdLink");
+    const backLink    = document.getElementById("backToSignIn");
+    const signInForm2 = document.getElementById("signInForm");
+    const forgotPanel = document.getElementById("forgotPwdPanel");
+    const forgotInput = document.getElementById("forgotPwdInput");
+    const forgotErr   = document.getElementById("forgotPwdErr");
+    const forgotOk    = document.getElementById("forgotPwdSuccess");
+    const forgotBtn   = document.getElementById("forgotPwdSubmit");
+
+    if (forgotLink) {
+        forgotLink.addEventListener("click", e => {
+            e.preventDefault();
+            if (signInForm2)  signInForm2.style.display  = "none";
+            if (forgotPanel)  forgotPanel.style.display  = "block";
+            if (forgotInput)  forgotInput.value = "";
+            if (forgotErr)    forgotErr.style.display    = "none";
+            if (forgotOk)     forgotOk.style.display     = "none";
+            if (forgotBtn)    forgotBtn.style.display     = "inline-block";
+            setTimeout(() => forgotInput && forgotInput.focus(), 50);
+        });
+    }
+    if (backLink) {
+        backLink.addEventListener("click", e => {
+            e.preventDefault();
+            if (forgotPanel)  forgotPanel.style.display  = "none";
+            if (signInForm2)  signInForm2.style.display  = "block";
+        });
+    }
+    if (forgotBtn) {
+        forgotBtn.addEventListener("click", async () => {
+            const identifier = (forgotInput ? forgotInput.value : "").trim();
+            if (forgotErr)  forgotErr.style.display  = "none";
+            if (forgotOk)   forgotOk.style.display   = "none";
+            if (!identifier) {
+                if (forgotErr) { forgotErr.textContent = "Please enter your email or username."; forgotErr.style.display = "block"; }
+                return;
+            }
+            forgotBtn.disabled = true;
+            forgotBtn.textContent = "Sending…";
+            try {
+                const res  = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ identifier }),
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    if (forgotOk)  {
+                        let msg = data.message || "Reset link sent! Check your inbox.";
+                        if (data.debug_reset_url) {
+                            msg += `<br><br><strong>Dev mode:</strong> <a href="${data.debug_reset_url}" style="color:#6366f1;word-break:break-all;">${data.debug_reset_url}</a>`;
+                        }
+                        forgotOk.innerHTML = msg;
+                        forgotOk.style.display = "block";
+                    }
+                    if (forgotBtn)   forgotBtn.style.display = "none";
+                } else {
+                    if (forgotErr) { forgotErr.textContent = data.detail || "Something went wrong."; forgotErr.style.display = "block"; }
+                }
+            } catch {
+                if (forgotErr) { forgotErr.textContent = "Network error. Please try again."; forgotErr.style.display = "block"; }
+            } finally {
+                forgotBtn.disabled = false;
+                forgotBtn.textContent = "Send Reset Link";
+            }
+        });
+    }
 }
 
 function showSignUpForm(prefillEmail, prefillUsername) {
