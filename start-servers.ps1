@@ -24,6 +24,7 @@ if ($KillExisting) {
 Write-Host "📡 Starting Backend (FastAPI on port 8001)..." -ForegroundColor Cyan
 $backendJob = Start-Job -ScriptBlock {
     cd c:\Projects\AgentsStore
+    $env:PYTHONIOENCODING = "utf-8"
     & .\.venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
 } -Name "AgentStore-Backend"
 

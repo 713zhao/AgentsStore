@@ -55,10 +55,44 @@ class EmailService:
 
         subject = f"Your agent '{agent_name}' v{version} is now live!"
         body = (
-            f"<h2>🎉 Agent Published</h2>"
+            f"<h2>Agent Published</h2>"
             f"<p>Your agent <strong>{agent_name}</strong> version {version} "
             f"is now available in the Agent Manager marketplace.</p>"
             f'<p><a href="{APP_BASE_URL}">Browse agents</a></p>'
+        )
+        await self._send(recipient_email, subject, body)
+
+    async def send_password_reset_email(
+        self,
+        recipient_email: str,
+        reset_token: str,
+        username: str,
+    ) -> None:
+        """
+        Send a password reset link to the user.
+        Logs a warning and no-ops gracefully when SendGrid is not configured.
+        """
+        reset_url = f"{APP_BASE_URL}/pages/reset-password.html?token={reset_token}"
+
+        if not self._api_key:
+            logger.warning(
+                "SendGrid not configured — password reset link (log only)",
+                recipient=recipient_email,
+                reset_url=reset_url,
+            )
+            return
+
+        subject = "Reset your UX Agents Store password"
+        body = (
+            f"<h2>Password Reset Request</h2>"
+            f"<p>Hi <strong>{username}</strong>,</p>"
+            f"<p>We received a request to reset your password. "
+            f"Click the link below to set a new password. "
+            f"This link expires in <strong>1 hour</strong>.</p>"
+            f'<p><a href="{reset_url}" style="background:#4f46e5;color:#fff;padding:10px 20px;'
+            f'border-radius:6px;text-decoration:none;display:inline-block;">Reset Password</a></p>'
+            f"<p>If you did not request this, you can safely ignore this email.</p>"
+            f"<hr><p style='font-size:0.85em;color:#888'>This link will expire in 1 hour.</p>"
         )
         await self._send(recipient_email, subject, body)
 

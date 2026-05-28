@@ -34,6 +34,7 @@ class User(Base):
     interactions = relationship("UserAgentInteraction", back_populates="user", cascade="all, delete-orphan")
     installations = relationship("InstallationHistory", back_populates="user", cascade="all, delete-orphan")
     comments = relationship("AgentComment", back_populates="author", cascade="all, delete-orphan")
+    reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<User {self.email}>"
@@ -161,3 +162,20 @@ class Session(Base):
 
     def __repr__(self):
         return f"<Session {self.id} user={self.user_id}>"
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="reset_tokens")
+
+    def __repr__(self):
+        return f"<PasswordResetToken user={self.user_id}>"
