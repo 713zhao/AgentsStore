@@ -93,11 +93,22 @@ class EmailService:
     async def _send(self, to: str, subject: str, html_body: str, reset_url: str = "") -> None:
         """
         Send email. Priority:
-          1. Office 365 SMTP  — when SMTP_EMAIL + SMTP_PASSWORD env vars are set
-          2. SendGrid          — when SENDGRID_API_KEY env var is set
-          3. Log-only fallback — prints reset URL to server console
+          1. Outlook COM (win32com) — works when backend runs via Start-Process (interactive session)
+          2. Office 365 SMTP        — when SMTP_EMAIL + SMTP_PASSWORD env vars are set
+          3. SendGrid               — when SENDGRID_API_KEY env var is set
+          4. Log-only fallback      — prints reset URL to server console
         """
-        # ── 1. Try Office 365 SMTP ────────────────────────────────────────
+        # ── 1. Try Outlook COM (same pattern as RH_Check.py) ─────────────
+        try:
+            await asyncio.get_event_loop().run_in_executor(
+                None, self._send_via_outlook, to, subject, html_body
+            )
+            logger.info("Email sent via Outlook", to=to, subject=subject)
+            return
+        except Exception as exc:
+            logger.warning("Outlook COM send failed", error=str(exc))
+
+        # ── 2. Try Office 365 SMTP ────────────────────────────────────────
         if FROM_EMAIL and SMTP_PASSWORD:
             try:
                 await asyncio.get_event_loop().run_in_executor(
@@ -127,6 +138,17 @@ class EmailService:
         print(f"Subject: {subject}")
         print(f"Reset URL: {reset_url}")
         print(f"{'='*60}\n")
+
+    @staticmethod
+    def _send_via_outlook(to: str, subject: str, html_body: str) -> None:
+        """Send via local Outlook — same pattern as RH_Check.py."""
+        import win32com.client as win32
+        outlook = win32.Dispatch('Outlook.Application')
+        mail = outlook.CreateItem(0)
+        mail.To = to
+        mail.Subject = subject
+        mail.HTMLBody = html_body
+        mail.Send()
 
     @staticmethod
     def _send_via_smtp(to: str, subject: str, html_body: str) -> None:

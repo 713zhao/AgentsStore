@@ -22,18 +22,17 @@ if ($KillExisting) {
 
 # Start Backend (FastAPI on port 8001)
 Write-Host "📡 Starting Backend (FastAPI on port 8001)..." -ForegroundColor Cyan
-$backendJob = Start-Job -ScriptBlock {
-    cd c:\Projects\AgentsStore
-    $env:PYTHONIOENCODING = "utf-8"
-    & .\.venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
-} -Name "AgentStore-Backend"
+$backendProcess = Start-Process -FilePath "C:\Projects\AgentsStore\.venv\Scripts\python.exe" `
+    -ArgumentList "-m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001" `
+    -WorkingDirectory "C:\Projects\AgentsStore" `
+    -WindowStyle Hidden -PassThru
 
 # Start Frontend (HTTP Server on port 3000)
 Write-Host "🌐 Starting Frontend (HTTP Server on port 3000)..." -ForegroundColor Cyan
-$frontendJob = Start-Job -ScriptBlock {
-    cd c:\Projects\AgentsStore\frontend
-    & C:\Projects\AgentsStore\.venv\Scripts\python serve.py 3000
-} -Name "AgentStore-Frontend"
+$frontendProcess = Start-Process -FilePath "C:\Projects\AgentsStore\.venv\Scripts\python.exe" `
+    -ArgumentList "serve.py 3000" `
+    -WorkingDirectory "C:\Projects\AgentsStore\frontend" `
+    -WindowStyle Hidden -PassThru
 
 # Wait for servers to start
 Start-Sleep -Seconds 2
@@ -49,13 +48,10 @@ Write-Host ""
 Write-Host "Type 'exit' to stop all servers" -ForegroundColor Yellow
 Write-Host ""
 
-# Keep the script running and monitor the jobs
+# Keep the script running and monitor the processes
 $running = $true
 while ($running) {
-    $backendStatus = Get-Job -Name "AgentStore-Backend" -ErrorAction SilentlyContinue
-    $frontendStatus = Get-Job -Name "AgentStore-Frontend" -ErrorAction SilentlyContinue
-    
-    if ($backendStatus.State -ne "Running" -or $frontendStatus.State -ne "Running") {
+    if ($backendProcess.HasExited -or $frontendProcess.HasExited) {
         Write-Host "⚠️  One or more servers has stopped" -ForegroundColor Red
         $running = $false
     }
@@ -65,6 +61,6 @@ while ($running) {
 
 Write-Host ""
 Write-Host "🛑 Shutting down servers..." -ForegroundColor Yellow
-Get-Job -Name "AgentStore-*" -ErrorAction SilentlyContinue | Stop-Job
-Get-Job -Name "AgentStore-*" -ErrorAction SilentlyContinue | Remove-Job
+if (-not $backendProcess.HasExited)  { Stop-Process -Id $backendProcess.Id  -Force -ErrorAction SilentlyContinue }
+if (-not $frontendProcess.HasExited) { Stop-Process -Id $frontendProcess.Id -Force -ErrorAction SilentlyContinue }
 Write-Host "✓ Servers stopped" -ForegroundColor Green
