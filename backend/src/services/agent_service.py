@@ -163,6 +163,13 @@ class AgentService:
         skills_file_path: Optional[str] = None,
     ) -> Agent:
         """Create a new Agent + initial v1.0.0 AgentVersion."""
+        # Check if an agent with the same name already exists
+        existing = await self.db.execute(
+            select(Agent).where(Agent.name == name, Agent.is_active == True)  # noqa: E712
+        )
+        if existing.scalar_one_or_none():
+            raise ValueError(f"An agent with the name '{name}' already exists. Please choose a different name.")
+        
         slug = _make_slug(name)
         slug = await self._unique_slug(slug)
 

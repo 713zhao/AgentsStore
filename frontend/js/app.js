@@ -1090,50 +1090,73 @@ async function publishAgent(event) {
         return;
     }
 
-    // Build FormData manually — HTML field names differ from backend param names
-    const formData = new FormData();
-
-    // Required: agent file
-    const agentFileInput = document.getElementById('agentFile');
-    if (!agentFileInput || !agentFileInput.files[0]) {
-        showNotification('Please select an agent file.', 'error');
-        return;
-    }
-    formData.append('agent_file', agentFileInput.files[0]);
-
-    // Skill files
-    _getSkillFiles().forEach(f => formData.append('skill_files', f));
-    // Tool files
-    _getToolFiles().forEach(f => formData.append('tool_files', f));
-
-    // Required: name
-    const name = (document.getElementById('agentName')?.value || '').trim();
-    if (!name) {
-        showNotification('Agent name is required.', 'error');
-        return;
-    }
-    formData.append('name', name);
-
-    // Optional fields
-    const desc = (document.getElementById('agentDescription')?.value || '').trim();
-    if (desc) formData.append('description', desc);
-
-    const manual = (document.getElementById('agentManual')?.value || '').trim();
-    if (manual) formData.append('manual', manual);
-
-    const category = (document.getElementById('agentCategory')?.value || '').trim();
-    if (category) formData.append('category', category);
-
-    const repoUrl = (document.getElementById('agentRepoUrl')?.value || '').trim();
-    if (repoUrl) formData.append('repository_url', repoUrl);
-
-    // Contributors — collect all non-empty inputs
-    document.querySelectorAll('#contributorsList .contributor-input').forEach(input => {
-        const val = (input.value || '').trim();
-        if (val) formData.append('contributors', val);
-    });
+    // Get the submit button and disable it
+    const submitBtn = event.target.querySelector('button[type="submit"]');
+    const originalBtnText = submitBtn.textContent;
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'Publishing…';
 
     try {
+        // Build FormData manually — HTML field names differ from backend param names
+        const formData = new FormData();
+
+        // Required: agent file
+        const agentFileInput = document.getElementById('agentFile');
+        if (!agentFileInput || !agentFileInput.files[0]) {
+            showNotification('Please select an agent file.', 'error');
+            return;
+        }
+        formData.append('agent_file', agentFileInput.files[0]);
+
+        // Skill files
+        _getSkillFiles().forEach(f => formData.append('skill_files', f));
+        // Tool files
+        _getToolFiles().forEach(f => formData.append('tool_files', f));
+
+        // Required: name
+        const name = (document.getElementById('agentName')?.value || '').trim();
+        if (!name) {
+            showNotification('Agent name is required.', 'error');
+            return;
+        }
+
+        // Check if agent with this name already exists
+        try {
+            const existingCheck = await fetch('/api/agents?search=' + encodeURIComponent(name) + '&limit=100');
+            if (existingCheck.ok) {
+                const data = await existingCheck.json();
+                const duplicate = data.agents?.some(a => a.name.toLowerCase() === name.toLowerCase());
+                if (duplicate) {
+                    showNotification(`An agent named "${name}" already exists. Please choose a different name.`, 'error');
+                    return;
+                }
+            }
+        } catch (e) {
+            console.warn('Could not check for duplicate agent names:', e);
+            // Continue anyway if check fails
+        }
+
+        formData.append('name', name);
+
+        // Optional fields
+        const desc = (document.getElementById('agentDescription')?.value || '').trim();
+        if (desc) formData.append('description', desc);
+
+        const manual = (document.getElementById('agentManual')?.value || '').trim();
+        if (manual) formData.append('manual', manual);
+
+        const category = (document.getElementById('agentCategory')?.value || '').trim();
+        if (category) formData.append('category', category);
+
+        const repoUrl = (document.getElementById('agentRepoUrl')?.value || '').trim();
+        if (repoUrl) formData.append('repository_url', repoUrl);
+
+        // Contributors — collect all non-empty inputs
+        document.querySelectorAll('#contributorsList .contributor-input').forEach(input => {
+            const val = (input.value || '').trim();
+            if (val) formData.append('contributors', val);
+        });
+
         await api.uploadFile('/agents', formData);
         showNotification('Agent published successfully!', 'success');
         document.getElementById('publishForm').reset();
@@ -1141,6 +1164,10 @@ async function publishAgent(event) {
         navigateTo('myAgentsPage');
     } catch (error) {
         showNotification('Failed to publish agent: ' + error.message, 'error');
+    } finally {
+        // Re-enable the button
+        submitBtn.disabled = false;
+        submitBtn.textContent = originalBtnText;
     }
 }
 

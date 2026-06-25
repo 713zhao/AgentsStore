@@ -679,18 +679,21 @@ async def create_agent(
     final_manual = (manual.strip() if manual and manual.strip() else processed["manual"])
 
     svc = AgentService(db)
-    agent = await svc.create_agent(
-        author_id=author_id,
-        name=name,
-        description=final_description,
-        manual=final_manual,
-        category=category,
-        repository_url=repository_url,
-        license=license or "MIT",
-        contributors=clean_contributors or None,
-        agent_file_path=processed["agent_file_path"],
-        skills_file_path=processed["skills_file_path"],
-    )
+    try:
+        agent = await svc.create_agent(
+            author_id=author_id,
+            name=name,
+            description=final_description,
+            manual=final_manual,
+            category=category,
+            repository_url=repository_url,
+            license=license or "MIT",
+            contributors=clean_contributors or None,
+            agent_file_path=processed["agent_file_path"],
+            skills_file_path=processed["skills_file_path"],
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
     return AgentCreateResponse(
         agent_id=agent.id,
