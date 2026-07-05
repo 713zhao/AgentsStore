@@ -408,6 +408,19 @@ body {
 .btn-success:hover { background: #16a34a; color: #fff; border-color: #16a34a; }
 .btn-success:disabled { background: #dcfce7; color: #16a34a; border-color: #86efac; cursor: not-allowed; opacity: 1; }
 
+.btn-link {
+    background: transparent;
+    color: #2563eb;
+    border: none;
+    padding: 0;
+    text-decoration: none;
+    cursor: pointer;
+    font-size: inherit;
+    font-family: inherit;
+    transition: color 0.15s;
+}
+.btn-link:hover { color: #1d4ed8; text-decoration: underline; }
+
 .btn-sm { padding: 0.35rem 0.875rem; font-size: 0.8rem; }
 
 /* ── Pages ───────────────────────────────────────────── */

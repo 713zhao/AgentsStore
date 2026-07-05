@@ -160,7 +160,8 @@ class AgentService:
         license: str = "MIT",
         contributors: Optional[List[str]] = None,
         agent_file_path: Optional[str] = None,
-        skills_file_path: Optional[str] = None,
+        skills_file_paths: Optional[List[str]] = None,
+        tools_file_paths: Optional[List[str]] = None,
     ) -> Agent:
         """Create a new Agent + initial v1.0.0 AgentVersion."""
         # Check if an agent with the same name already exists
@@ -189,12 +190,17 @@ class AgentService:
         self.db.add(agent)
         await self.db.flush()  # populate agent.id
 
+        # Store file paths as JSON arrays
+        skills_file_path = json.dumps(skills_file_paths) if skills_file_paths else None
+        tools_file_path = json.dumps(tools_file_paths) if tools_file_paths else None
+
         version = AgentVersion(
             id=uuid.uuid4(),
             agent_id=agent.id,
             version_number="1.0.0",
             agent_file_path=agent_file_path,
             skills_file_path=skills_file_path,
+            tools_file_path=tools_file_path,
             description=description,
             manual=manual,
             is_active=True,

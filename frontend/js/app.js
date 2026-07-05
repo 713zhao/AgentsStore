@@ -884,59 +884,174 @@ function onAgentFileChange(file) {
     document.getElementById('publishFormFields').style.display = 'none';
 }
 
-/** Add a new skill file row */
-function addSkillFileRow() {
-    const list = document.getElementById('skillFilesList');
-    const row = document.createElement('div');
-    row.className = 'file-row';
-    row.innerHTML = `<input type="file" class="skill-file-input" accept=".md,.txt">
-        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
-    list.appendChild(row);
+/** Update display of selected skill files */
+/** Get folder name from skill files (webkitdirectory) */
+function _getSkillFolderName() {
+    const input = document.getElementById('skillFiles');
+    const files = Array.from(input.files || []);
+    if (files.length === 0) return null;
+    // Folder name is the first path component
+    const firstPath = files[0].webkitRelativePath || '';
+    const folderName = firstPath.split('/')[0];
+    return folderName || null;
 }
 
-/** Add a new tool file row */
-function addToolFileRow() {
-    const list = document.getElementById('toolFilesList');
-    const row = document.createElement('div');
-    row.className = 'file-row';
-    row.innerHTML = `<input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
-        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
-    list.appendChild(row);
+/** Get folder name from tool files (webkitdirectory) */
+function _getToolFolderName() {
+    const input = document.getElementById('toolFiles');
+    const files = Array.from(input.files || []);
+    if (files.length === 0) return null;
+    // Folder name is the first path component
+    const firstPath = files[0].webkitRelativePath || '';
+    const folderName = firstPath.split('/')[0];
+    return folderName || null;
 }
 
-/** Remove a file row; keep at least one empty row */
-function removeFileRow(btn) {
-    const list = btn.closest('div[id]') || btn.closest('.file-row').parentElement;
-    const row = btn.closest('.file-row');
-    if (list.querySelectorAll('.file-row').length > 1) {
-        row.remove();
+function updateSkillFilesDisplay() {
+    const input = document.getElementById('skillFiles');
+    const display = document.getElementById('skillFilesSelected');
+    const files = Array.from(input.files || []);
+    
+    if (files.length === 0) {
+        display.textContent = '';
     } else {
-        row.querySelector('input').value = '';
+        const folderName = _getSkillFolderName();
+        const count = files.length;
+        display.innerHTML = `<strong>Folder:</strong> ${folderName} <span style="color:var(--text-muted)">(${count} file${count !== 1 ? 's' : ''})</span> <button type="button" class="btn-link" onclick="clearSkillFiles();" style="margin-left:8px">Clear</button>`;
     }
 }
 
-/** Collect all attached skill files (non-empty inputs) */
-function _getSkillFiles() {
-    return Array.from(document.querySelectorAll('#skillFilesList .skill-file-input'))
-        .map(i => i.files && i.files[0]).filter(Boolean);
+/** Update display of selected tool files */
+function updateToolFilesDisplay() {
+    const input = document.getElementById('toolFiles');
+    const display = document.getElementById('toolFilesSelected');
+    const files = Array.from(input.files || []);
+    
+    if (files.length === 0) {
+        display.textContent = '';
+    } else {
+        const folderName = _getToolFolderName();
+        const count = files.length;
+        display.innerHTML = `<strong>Folder:</strong> ${folderName} <span style="color:var(--text-muted)">(${count} file${count !== 1 ? 's' : ''})</span> <button type="button" class="btn-link" onclick="clearToolFiles();" style="margin-left:8px">Clear</button>`;
+    }
 }
 
-/** Collect all attached tool files (non-empty inputs) */
+/** Clear skill files and update display */
+function clearSkillFiles() {
+    document.getElementById('skillFiles').value = '';
+    updateSkillFilesDisplay();
+    checkAndShowFormFields();
+}
+
+/** Clear tool files and update display */
+function clearToolFiles() {
+    document.getElementById('toolFiles').value = '';
+    updateToolFilesDisplay();
+    checkAndShowFormFields();
+}
+
+/** Check if any files are selected and show appropriate UI */
+function checkAndShowFormFields() {
+    const agentFile = document.getElementById('agentFile');
+    const skillFiles = _getSkillFiles();
+    const toolFiles = _getToolFiles();
+    
+    const hasAgentFile = agentFile && agentFile.files && agentFile.files[0];
+    const hasSkillOrTools = skillFiles.length > 0 || toolFiles.length > 0;
+    const hasAnyFile = hasAgentFile || hasSkillOrTools;
+    
+    const fieldsEl = document.getElementById('publishFormFields');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    
+    if (!hasAnyFile) {
+        // No files selected - hide everything
+        fieldsEl.style.display = 'none';
+        if (analyzeBtn) analyzeBtn.style.display = 'none';
+    } else {
+        // Files selected - always show Analyze button, hide form until analysis
+        if (analyzeBtn) analyzeBtn.style.display = 'inline-block';
+        fieldsEl.style.display = 'none';
+    }
+}
+
+// Setup event listeners for file inputs
+document.addEventListener('DOMContentLoaded', () => {
+    const agentFileInput = document.getElementById('agentFile');
+    const skillFilesInput = document.getElementById('skillFiles');
+    const toolFilesInput = document.getElementById('toolFiles');
+    
+    if (agentFileInput) {
+        agentFileInput.addEventListener('change', () => {
+            checkAndShowFormFields();
+        });
+    }
+    if (skillFilesInput) {
+        skillFilesInput.addEventListener('change', () => {
+            updateSkillFilesDisplay();
+            checkAndShowFormFields();
+        });
+    }
+    if (toolFilesInput) {
+        toolFilesInput.addEventListener('change', () => {
+            updateToolFilesDisplay();
+            checkAndShowFormFields();
+        });
+    }
+});
+
+/** Collect all attached skill files from folder (webkitdirectory) */
+function _getSkillFiles() {
+    const input = document.getElementById('skillFiles');
+    const allFiles = Array.from(input.files || []);
+    // Only include files that are 1 level deep under the folder
+    const folderName = _getSkillFolderName();
+    if (!folderName) return [];
+    return allFiles.filter(f => {
+        const pathParts = (f.webkitRelativePath || '').split('/');
+        return pathParts.length === 2; // folderName/filename
+    });
+}
+
+/** Collect all attached tool files from folder (webkitdirectory) */
 function _getToolFiles() {
-    return Array.from(document.querySelectorAll('#toolFilesList .tool-file-input'))
-        .map(i => i.files && i.files[0]).filter(Boolean);
+    const input = document.getElementById('toolFiles');
+    const allFiles = Array.from(input.files || []);
+    // Only include files that are 1 level deep under the folder
+    const folderName = _getToolFolderName();
+    if (!folderName) return [];
+    return allFiles.filter(f => {
+        const pathParts = (f.webkitRelativePath || '').split('/');
+        return pathParts.length === 2; // folderName/filename
+    });
 }
 
 /** Called by the Analyze button — sends all files to /api/agents/analyze */
 async function triggerAnalysis() {
     const agentFileInput = document.getElementById('agentFile');
-    const file = agentFileInput && agentFileInput.files && agentFileInput.files[0];
-    if (!file) { showNotification('Please select an agent file first.', 'error'); return; }
-    await analyzeAgentFile(file);
+    const skillFiles = _getSkillFiles();
+    const toolFiles = _getToolFiles();
+    
+    const agentFile = agentFileInput && agentFileInput.files && agentFileInput.files[0];
+    
+    // Check if any file is selected
+    if (!agentFile && skillFiles.length === 0 && toolFiles.length === 0) {
+        showNotification('Please select at least an agent file, skill folder, or tool folder.', 'error');
+        return;
+    }
+    
+    // Determine file type for categorization
+    let fileType = 'agent'; // Default
+    if (!agentFile && skillFiles.length > 0 && toolFiles.length === 0) {
+        fileType = 'skill';
+    } else if (!agentFile && toolFiles.length > 0 && skillFiles.length === 0) {
+        fileType = 'tool';
+    }
+    
+    await analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType);
 }
 
 /** Sends agent + skill + tool files to /api/agents/analyze for LLM analysis */
-async function analyzeAgentFile(file) {
+async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
     const statusEl = document.getElementById('analyzeStatus');
     const fieldsEl = document.getElementById('publishFormFields');
     const btnSpinner = document.getElementById('analyzeBtnSpinner');
@@ -948,9 +1063,11 @@ async function analyzeAgentFile(file) {
     if (btnSpinner) btnSpinner.style.display = 'inline-block';
 
     const formData = new FormData();
-    formData.append('agent_file', file);
-    _getSkillFiles().forEach(f => formData.append('skill_files', f));
-    _getToolFiles().forEach(f => formData.append('tool_files', f));
+    if (agentFile) {
+        formData.append('agent_file', agentFile);
+    }
+    skillFiles.forEach(f => formData.append('skill_files', f));
+    toolFiles.forEach(f => formData.append('tool_files', f));
 
     const token = localStorage.getItem('auth_token');
     const headers = {};
@@ -963,17 +1080,27 @@ async function analyzeAgentFile(file) {
         if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
         const data = await response.json();
 
-        // Name: LLM > manual heading > filename
-        const _rawFallback = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
-            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
-        const fallbackName = /agent$/i.test(_rawFallback) ? _rawFallback : (_rawFallback + ' Agent');
+        // Generate fallback name based on file type and first file
+        let fallbackName = '';
+        if (agentFile) {
+            const _rawFallback = agentFile.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+                .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+            fallbackName = /agent$/i.test(_rawFallback) ? _rawFallback : (_rawFallback + ' Agent');
+        } else if (skillFiles && skillFiles[0]) {
+            fallbackName = skillFiles[0].webkitRelativePath.split('/')[0] + ' Skills';
+        } else if (toolFiles && toolFiles[0]) {
+            fallbackName = toolFiles[0].webkitRelativePath.split('/')[0] + ' Tools';
+        }
+
+        // Name: LLM > fallback
         const _SKIP_NAMES = new Set(['role','instructions','overview','context','guidelines','background','description','prompt']);
         let _llmName = (data.name || '').trim();
         if (!_llmName || _SKIP_NAMES.has(_llmName.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) {
             const _m = (data.manual || '').match(/^#\s+(.+)$/m);
             if (_m) { const _c = _m[1].trim().substring(0,74); if (_c && !_SKIP_NAMES.has(_c.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) _llmName = _c; }
         }
-        if (_llmName && !/agent$/i.test(_llmName)) _llmName = (_llmName + ' Agent').substring(0,80);
+        if (_llmName && !/agent$/i.test(_llmName) && fileType === 'agent') _llmName = (_llmName + ' Agent').substring(0,80);
+        
         document.getElementById('agentName').value = _llmName || fallbackName;
         document.getElementById('agentDescription').value = data.description || '';
         const manualEl = document.getElementById('agentManual');
@@ -986,7 +1113,8 @@ async function analyzeAgentFile(file) {
         const _llmContribs = Array.isArray(data.contributors) ? data.contributors.filter(c => c && c !== _curUser) : [];
         setContributors(_curUser ? [_curUser, ..._llmContribs] : (_llmContribs.length > 0 ? _llmContribs : ['']));
 
-        if (!data.is_valid_vscode_agent) {
+        // Handle validation and display based on file type
+        if (!data.is_valid_vscode_agent && fileType === 'agent') {
             statusEl.className = 'analyze-status warning';
             const reason = data.validation_message ? ` Reason: ${data.validation_message}` : '';
             statusEl.innerHTML = `<strong>⚠️ This file may not be a VS Code agent.</strong>${reason}
@@ -995,19 +1123,30 @@ async function analyzeAgentFile(file) {
                     <button type="button" class="btn btn-sm btn-ghost" onclick="resetPublishForm()">Choose Another File</button>
                 </div>`;
         } else {
+            const typeLabel = fileType === 'skill' ? 'Skills' : (fileType === 'tool' ? 'Tools' : 'Agent');
             statusEl.className = 'analyze-status success';
-            statusEl.innerHTML = '✓ Valid VS Code agent detected. Fields have been auto-filled — review and publish.';
+            statusEl.innerHTML = `✓ ${typeLabel} detected. Fields have been auto-filled — review and publish.`;
             fieldsEl.style.display = 'block';
         }
     } catch (err) {
         console.error('Analyze failed:', err);
         statusEl.className = 'analyze-status error';
-        statusEl.innerHTML = '⚠️ Could not analyze file automatically. Please fill in the fields manually.';
-        const _rawFb = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
-            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
-        const _fb = /agent$/i.test(_rawFb) ? _rawFb : (_rawFb + ' Agent');
+        statusEl.innerHTML = '⚠️ Could not analyze files automatically. Please fill in the fields manually.';
+        
+        // Generate fallback name for error case
+        let fallbackName = '';
+        if (agentFile) {
+            const _rawFb = agentFile.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+                .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+            fallbackName = /agent$/i.test(_rawFb) ? _rawFb : (_rawFb + ' Agent');
+        } else if (skillFiles && skillFiles[0]) {
+            fallbackName = skillFiles[0].webkitRelativePath.split('/')[0] + ' Skills';
+        } else if (toolFiles && toolFiles[0]) {
+            fallbackName = toolFiles[0].webkitRelativePath.split('/')[0] + ' Tools';
+        }
+        
         const nameInput = document.getElementById('agentName');
-        if (nameInput && !nameInput.value) nameInput.value = _fb;
+        if (nameInput && !nameInput.value) nameInput.value = fallbackName;
         fieldsEl.style.display = 'block';
     } finally {
         if (btnSpinner) btnSpinner.style.display = 'none';
@@ -1022,13 +1161,110 @@ function confirmNonAgentPublish() {
     document.getElementById('publishFormFields').style.display = 'block';
 }
 
+/** Check if skill or tool folder name already exists in database */
+async function checkFolderNamesInDatabase(skillFolderName, toolFolderName) {
+    const results = { skillExists: false, toolExists: false };
+    
+    try {
+        // Check skill folder name
+        if (skillFolderName) {
+            const skillCheck = await fetch(
+                `${API_BASE_URL}/agents/check-folder-name?folder_type=skill&folder_name=${encodeURIComponent(skillFolderName)}`
+            );
+            if (skillCheck.ok) {
+                const skillData = await skillCheck.json();
+                results.skillExists = skillData.exists;
+            }
+        }
+        
+        // Check tool folder name
+        if (toolFolderName) {
+            const toolCheck = await fetch(
+                `${API_BASE_URL}/agents/check-folder-name?folder_type=tool&folder_name=${encodeURIComponent(toolFolderName)}`
+            );
+            if (toolCheck.ok) {
+                const toolData = await toolCheck.json();
+                results.toolExists = toolData.exists;
+            }
+        }
+    } catch (e) {
+        console.warn('Could not check folder names:', e);
+    }
+    
+    return results;
+}
+
+/** Show warning dialog if folder names exist, allow user to reuse or rename */
+async function showFolderDuplicateWarning(skillFolderName, toolFolderName) {
+    const check = await checkFolderNamesInDatabase(skillFolderName, toolFolderName);
+    
+    if (!check.skillExists && !check.toolExists) {
+        return { proceed: true, newSkillFolderName: skillFolderName, newToolFolderName: toolFolderName };
+    }
+    
+    return new Promise(resolve => {
+        const duplicateTypes = [];
+        if (check.skillExists) duplicateTypes.push('Skill');
+        if (check.toolExists) duplicateTypes.push('Tool');
+        
+        // Create modal dialog
+        const dialog = document.createElement('div');
+        dialog.className = 'modal';
+        dialog.style.display = 'flex';
+        dialog.innerHTML = `
+            <div class="modal-content" style="max-width: 500px;">
+                <h3>⚠️ Folder Name Already Exists</h3>
+                <p>The following folder name(s) already exist in the database:</p>
+                <ul style="margin: 10px 0;">
+                    ${check.skillExists ? `<li><strong>Skill folder:</strong> "${skillFolderName}"</li>` : ''}
+                    ${check.toolExists ? `<li><strong>Tool folder:</strong> "${toolFolderName}"</li>` : ''}
+                </ul>
+                <p>You can:</p>
+                <div style="margin: 15px 0;">
+                    <label><strong>Reuse existing:</strong> (same folder name will link to existing files)</label>
+                    ${check.skillExists ? `<div style="margin: 5px 0;"><input type="checkbox" id="reuseSkill" checked> Skill: "${skillFolderName}"</div>` : ''}
+                    ${check.toolExists ? `<div style="margin: 5px 0;"><input type="checkbox" id="reuseTool" checked> Tool: "${toolFolderName}"</div>` : ''}
+                </div>
+                <div style="margin: 15px 0;">
+                    <label><strong>Or rename:</strong></label>
+                    ${check.skillExists ? `<div style="margin: 5px 0;">Skill folder: <input type="text" id="newSkillName" value="${skillFolderName}-v2" style="width: 200px; padding: 5px;"></div>` : ''}
+                    ${check.toolExists ? `<div style="margin: 5px 0;">Tool folder: <input type="text" id="newToolName" value="${toolFolderName}-v2" style="width: 200px; padding: 5px;"></div>` : ''}
+                </div>
+                <div style="margin-top: 20px; text-align: right;">
+                    <button class="btn btn-sm btn-ghost" onclick="document.querySelector('.modal').style.display='none'; window.__folderDialogResolve({proceed: false, newSkillFolderName: null, newToolFolderName: null})">Cancel</button>
+                    <button class="btn btn-sm btn-primary" onclick="
+                        const reuseSkill = document.getElementById('reuseSkill');
+                        const reuseTool = document.getElementById('reuseTool');
+                        const newSkillInput = document.getElementById('newSkillName');
+                        const newToolInput = document.getElementById('newToolName');
+                        
+                        const newSkill = (reuseSkill && reuseSkill.checked) ? '${skillFolderName}' : (newSkillInput ? newSkillInput.value : '${skillFolderName}');
+                        const newTool = (reuseTool && reuseTool.checked) ? '${toolFolderName}' : (newToolInput ? newToolInput.value : '${toolFolderName}');
+                        
+                        document.querySelector('.modal').style.display='none';
+                        window.__folderDialogResolve({proceed: true, newSkillFolderName: newSkill, newToolFolderName: newTool});
+                    ">Continue</button>
+                </div>
+            </div>
+        `;
+        
+        document.body.appendChild(dialog);
+        
+        window.__folderDialogResolve = (result) => {
+            dialog.remove();
+            resolve(result);
+        };
+    });
+}
+
 /** Reset the publish form so the user can pick different files */
 function resetPublishForm() {
     document.getElementById('agentFile').value = '';
+    document.getElementById('skillFiles').value = '';
+    document.getElementById('toolFiles').value = '';
+    document.getElementById('skillFilesSelected').textContent = '';
+    document.getElementById('toolFilesSelected').textContent = '';
     document.getElementById('analyzeBtn').style.display = 'none';
-    // Reset skill/tool lists to one empty row each
-    document.getElementById('skillFilesList').innerHTML = `<div class="file-row"><input type="file" class="skill-file-input" accept=".md,.txt"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
-    document.getElementById('toolFilesList').innerHTML = `<div class="file-row"><input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
     const statusEl = document.getElementById('analyzeStatus');
     if (statusEl) { statusEl.style.display = 'none'; statusEl.className = 'analyze-status'; }
     document.getElementById('publishFormFields').style.display = 'none';
@@ -1100,18 +1336,54 @@ async function publishAgent(event) {
         // Build FormData manually — HTML field names differ from backend param names
         const formData = new FormData();
 
-        // Required: agent file
+        // Optional: agent file (at least one file type must be provided)
         const agentFileInput = document.getElementById('agentFile');
-        if (!agentFileInput || !agentFileInput.files[0]) {
-            showNotification('Please select an agent file.', 'error');
+        const skillFiles = _getSkillFiles();
+        const toolFiles = _getToolFiles();
+
+        if (!agentFileInput.files[0] && skillFiles.length === 0 && toolFiles.length === 0) {
+            showNotification('Please select at least an agent file, skill folder, or tool folder.', 'error');
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalBtnText;
             return;
         }
-        formData.append('agent_file', agentFileInput.files[0]);
 
-        // Skill files
-        _getSkillFiles().forEach(f => formData.append('skill_files', f));
-        // Tool files
-        _getToolFiles().forEach(f => formData.append('tool_files', f));
+        if (agentFileInput.files[0]) {
+            formData.append('agent_file', agentFileInput.files[0]);
+        }
+
+        // Check for duplicate folder names in database and get user's choice
+        const skillFolderName = _getSkillFolderName();
+        const toolFolderName = _getToolFolderName();
+        
+        let newSkillFolderName = skillFolderName;
+        let newToolFolderName = toolFolderName;
+        
+        if (skillFolderName || toolFolderName) {
+            const warningResult = await showFolderDuplicateWarning(skillFolderName, toolFolderName);
+            if (!warningResult.proceed) {
+                showNotification('Please rename your folder and try again.', 'info');
+                submitBtn.disabled = false;
+                submitBtn.textContent = originalBtnText;
+                return;
+            }
+            // Use the (possibly renamed) folder names
+            newSkillFolderName = warningResult.newSkillFolderName;
+            newToolFolderName = warningResult.newToolFolderName;
+        }
+
+        // Add skill files
+        skillFiles.forEach(f => formData.append('skill_files', f));
+        // Add tool files
+        toolFiles.forEach(f => formData.append('tool_files', f));
+
+        // Add folder name overrides if user renamed them
+        if (newSkillFolderName && newSkillFolderName !== skillFolderName) {
+            formData.append('skill_folder_name_override', newSkillFolderName);
+        }
+        if (newToolFolderName && newToolFolderName !== toolFolderName) {
+            formData.append('tool_folder_name_override', newToolFolderName);
+        }
 
         // Required: name
         const name = (document.getElementById('agentName')?.value || '').trim();
@@ -1128,6 +1400,8 @@ async function publishAgent(event) {
                 const duplicate = data.agents?.some(a => a.name.toLowerCase() === name.toLowerCase());
                 if (duplicate) {
                     showNotification(`An agent named "${name}" already exists. Please choose a different name.`, 'error');
+                    submitBtn.disabled = false;
+                    submitBtn.textContent = originalBtnText;
                     return;
                 }
             }

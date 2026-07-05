@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # SQLite — used when storage_backend = "sqlite"
     sqlite_path: str = "./backend/data/agents.db"
     
+    # Agent Files Storage
+    agent_files_dir: str = "./data/agent_files"
+    
     # Redis
     redis_url: str = "redis://localhost:6379"
     

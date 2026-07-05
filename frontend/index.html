@@ -139,37 +139,27 @@
                 <form id="publishForm" onsubmit="publishAgent(event)">
                     <!-- Step 1: Upload files -->
                     <div class="form-group">
-                        <label style="font-weight:600">Agent File <span style="color:#c0392b">*</span></label>
+                        <label style="font-weight:600">Agent File <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
                         <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
-                        <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip" required>
+                        <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip">
                     </div>
 
                     <div class="form-group">
-                        <label style="font-weight:600">Skill Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">One or more <code>.skill.md</code> / <code>.skills.md</code> files referenced in the agent</small>
-                        <div id="skillFilesList">
-                            <div class="file-row">
-                                <input type="file" class="skill-file-input" accept=".md,.txt">
-                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
-                            </div>
-                        </div>
-                        <button type="button" class="btn btn-ghost btn-sm" onclick="addSkillFileRow()" style="margin-top:4px">+ Add Skill File</button>
+                        <label style="font-weight:600">Skill Folder <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Select a folder containing skill files. All files 1 level under the folder will be included automatically.</small>
+                        <input type="file" id="skillFiles" class="skill-files-input" webkitdirectory directory mozdirectory>
+                        <div id="skillFilesSelected" style="margin-top:8px;font-size:0.9rem;color:var(--text-muted)"></div>
                     </div>
 
                     <div class="form-group">
-                        <label style="font-weight:600">Tool Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Supporting scripts, e.g. <code>.py</code>, <code>.bat</code>, <code>.sh</code> files used by the agent</small>
-                        <div id="toolFilesList">
-                            <div class="file-row">
-                                <input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
-                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
-                            </div>
-                        </div>
-                        <button type="button" class="btn btn-ghost btn-sm" onclick="addToolFileRow()" style="margin-top:4px">+ Add Tool File</button>
+                        <label style="font-weight:600">Tool Folder <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Select a folder containing tool files. All files 1 level under the folder will be included automatically.</small>
+                        <input type="file" id="toolFiles" class="tool-files-input" webkitdirectory directory mozdirectory>
+                        <div id="toolFilesSelected" style="margin-top:8px;font-size:0.9rem;color:var(--text-muted)"></div>
                     </div>
 
                     <div style="margin-bottom:1rem">
-                        <button type="button" class="btn btn-secondary" id="analyzeBtn" onclick="triggerAnalysis()" style="display:none">
+                        <button type="button" class="btn btn-primary" id="analyzeBtn" onclick="triggerAnalysis()" style="display:none">
                             <span class="analyze-spinner" id="analyzeBtnSpinner" style="display:none"></span> Analyze with AI
                         </button>
                     </div>

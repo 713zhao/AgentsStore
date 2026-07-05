@@ -7,6 +7,7 @@ __pycache__/
 .DS_Store
 backend/config/config.yaml
 backend/data/
+data/
 *.log
 *_err.log
 frontend/serve.py
