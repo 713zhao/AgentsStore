@@ -27,6 +27,7 @@ PUBLIC_ROUTES = {
 # Routes that start with these prefixes don't require auth
 PUBLIC_PREFIXES = [
     "/api/agents",  # GET agents is public; POST requires auth (handled in route)
+    "/api/catalog",  # GET catalog listings are public; uploads/sync require auth
 ]
 
 

@@ -201,6 +201,70 @@ class AgentCreateResponse(BaseModel):
 
 
 # =============================================================================
+# Git Catalog Schemas
+# =============================================================================
+
+class CatalogItemResponse(BaseModel):
+    id: uuid.UUID
+    kind: str
+    name: str
+    slug: str
+    description: Optional[str] = None
+    tags: List[str] = []
+    git_path: str
+    branch: str
+    author_name: Optional[str] = None
+    author_email: Optional[str] = None
+    last_commit_sha: Optional[str] = None
+    last_commit_at: Optional[datetime] = None
+    like_count: int = 0
+    comment_count: int = 0
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def parse_tags(cls, v):
+        if v is None:
+            return []
+        if isinstance(v, list):
+            return v
+        if isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+                return parsed if isinstance(parsed, list) else []
+            except (json.JSONDecodeError, ValueError):
+                return []
+        return []
+
+    model_config = {"from_attributes": True}
+
+
+class CatalogListResponse(BaseModel):
+    items: List[CatalogItemResponse]
+    total: int
+    page: int
+    limit: int
+
+
+class CatalogUploadResponse(BaseModel):
+    branch: str
+    paths: List[str]
+    message: str = "Files uploaded to git branch successfully"
+
+
+class CatalogCommentResponse(BaseModel):
+    id: uuid.UUID
+    catalog_item_id: uuid.UUID
+    content: str
+    created_at: datetime
+    author_username: Optional[str] = None
+
+    model_config = {"from_attributes": True}
+
+
+# =============================================================================
 # Installation Schemas
 # =============================================================================
 

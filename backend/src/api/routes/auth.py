@@ -6,7 +6,7 @@ POST /api/auth/logout     - Invalidate session
 POST /api/auth/refresh    - Refresh access token
 """
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime, timezone
@@ -267,7 +267,7 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
 
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
-async def forgot_password(request_body: ForgotPasswordRequest, db: AsyncSession = Depends(get_db)):
+async def forgot_password(request_body: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
     """
     Send a password reset link to the user's email address.
     Always returns 200 to avoid leaking whether an account exists.
@@ -313,21 +313,16 @@ async def forgot_password(request_body: ForgotPasswordRequest, db: AsyncSession 
     await db.commit()
 
     email_svc = EmailService()
-    await email_svc.send_password_reset_email(
+    # Deliver the email in the background so the request returns immediately
+    # (Outlook COM / SMTP can be slow to send).
+    background_tasks.add_task(
+        email_svc.send_password_reset_email,
         recipient_email=user.email,
         reset_token=token_value,
         username=user.username or user.email,
     )
 
     logger.info("Password reset requested", user_id=str(user.id))
-
-    # In debug mode, return the reset URL directly so it can be used without email delivery
-    if settings.debug:
-        reset_url = f"{email_svc._get_base_url()}/pages/reset-password.html?token={token_value}"
-        return {
-            "message": "If an account with that identifier exists, a reset link has been sent.",
-            "debug_reset_url": reset_url,
-        }
 
     return {"message": "If an account with that identifier exists, a reset link has been sent."}
 
@@ -351,7 +346,11 @@ async def reset_password(request_body: ResetPasswordRequest, db: AsyncSession = 
     now = datetime.now(timezone.utc)
     if reset_token.used_at is not None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has already been used")
-    if reset_token.expires_at < now:
+    # SQLite returns naive datetimes; normalize to UTC-aware before comparing
+    expires_at = reset_token.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < now:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has expired")
 
     # Update the user's password

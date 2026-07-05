@@ -115,6 +115,21 @@ JWT_SECRET_KEY=your-secret-key-change-in-production
 DEBUG=true
 ```
 
+### Git-backed catalog storage
+
+Agents, skills, scripts, MCP servers, and hooks are synchronized from the `main` branch of the configured catalog repository. Defaults point to:
+
+```env
+GIT_CATALOG_REPO_URL=https://github-ix.int.automotive-wan.com/uidc1098/ai4dev.git
+GIT_CATALOG_REPO_PATH=./backend/data/ai4dev
+GIT_CATALOG_MAIN_BRANCH=main
+GIT_CATALOG_ROOT=.github
+GIT_CATALOG_BRANCH_PREFIX=psersonal
+GIT_CATALOG_SYNC_INTERVAL_HOURS=24
+```
+
+The backend mirrors `.github/agents`, `.github/skills`, `.github/scripts`, `.github/mcp-servers`, and `.github/hooks` into the local database on startup and every 24 hours. Website uploads are committed and pushed to `psersonal/<username>` branches while preserving the same folder structure.
+
 > In **debug mode** (`DEBUG=true`), the app serves mock agent data when the database is unavailable.
 
 ---

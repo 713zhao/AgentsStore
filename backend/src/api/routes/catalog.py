@@ -1,0 +1,212 @@
+"""Git-backed catalog API routes."""
+import io
+import uuid
+import zipfile
+from typing import List, Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ...database import get_db
+from ...models import CatalogItem, CatalogItemComment, CatalogItemLike, User
+from ...schemas import CatalogCommentResponse, CatalogListResponse, CatalogUploadResponse, LikeRequest, LikeResponse
+from ...security.jwt_handler import decode_access_token
+from ...services.git_catalog_service import CATALOG_KINDS, GitCatalogService
+
+router = APIRouter()
+
+
+def _require_user_id(request: Request) -> uuid.UUID:
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        payload = decode_access_token(auth.split(" ", 1)[1])
+        sub = payload.get("sub")
+        if not sub:
+            raise ValueError("missing subject")
+        return uuid.UUID(sub)
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
+async def _get_current_user(request: Request, db: AsyncSession) -> User:
+    user_id = _require_user_id(request)
+    result = await db.execute(select(User).where(User.id == user_id, User.is_active == True))  # noqa: E712
+    user = result.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
+
+
+async def _get_catalog_item(item_id: uuid.UUID, db: AsyncSession) -> CatalogItem:
+    result = await db.execute(select(CatalogItem).where(CatalogItem.id == item_id, CatalogItem.is_active == True))  # noqa: E712
+    item = result.scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catalog item not found")
+    return item
+
+
+@router.get("/{kind}", response_model=CatalogListResponse)
+async def list_catalog_items(
+    kind: str,
+    search: Optional[str] = Query(None, max_length=200),
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    svc = GitCatalogService(db)
+    return await svc.list_items(kind=kind, search=search, page=page, limit=limit)
+
+
+@router.post("/sync", status_code=status.HTTP_200_OK)
+async def sync_catalog(db: AsyncSession = Depends(get_db)):
+    svc = GitCatalogService(db)
+    try:
+        synced = await svc.sync_from_main()
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+    return {"synced": synced}
+
+
+@router.get("/detail/{item_id}")
+async def get_catalog_detail(item_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    svc = GitCatalogService(db)
+    try:
+        return await svc.get_item_detail(item_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catalog item not found")
+
+
+
+@router.post("/{kind}/upload", response_model=CatalogUploadResponse, status_code=status.HTTP_201_CREATED)
+async def upload_catalog_item(
+    kind: str,
+    request: Request,
+    item_name: Optional[str] = Form(default=None),
+    files: List[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+):
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    user = await _get_current_user(request, db)
+    username = user.username or user.email.split("@", 1)[0]
+    svc = GitCatalogService(db)
+    try:
+        return await svc.upload_files(kind=kind, username=username, email=user.email, files=files, item_name=item_name)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+@router.post("/{item_id}/like", response_model=LikeResponse)
+async def toggle_catalog_like(
+    item_id: uuid.UUID,
+    request: Request,
+    body: LikeRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_current_user(request, db)
+    item = await _get_catalog_item(item_id, db)
+
+    result = await db.execute(
+        select(CatalogItemLike).where(CatalogItemLike.user_id == user.id, CatalogItemLike.catalog_item_id == item.id)
+    )
+    existing = result.scalar_one_or_none()
+
+    if body.action == "like" and existing is None:
+        db.add(CatalogItemLike(id=uuid.uuid4(), user_id=user.id, catalog_item_id=item.id))
+    elif body.action == "unlike" and existing is not None:
+        await db.delete(existing)
+
+    await db.flush()
+    count_result = await db.execute(select(func.count(CatalogItemLike.id)).where(CatalogItemLike.catalog_item_id == item.id))
+    item.like_count = count_result.scalar_one() or 0
+    await db.commit()
+    return LikeResponse(is_favorite=body.action == "like" and existing is None, like_count=item.like_count)
+
+
+@router.get("/{item_id}/comments", response_model=List[CatalogCommentResponse])
+async def list_catalog_comments(item_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    item = await _get_catalog_item(item_id, db)
+    result = await db.execute(
+        select(CatalogItemComment, User.username)
+        .join(User, CatalogItemComment.user_id == User.id)
+        .where(CatalogItemComment.catalog_item_id == item.id)
+        .order_by(CatalogItemComment.created_at.asc())
+    )
+    return [
+        CatalogCommentResponse(
+            id=comment.id,
+            catalog_item_id=comment.catalog_item_id,
+            content=comment.content,
+            created_at=comment.created_at,
+            author_username=username,
+        )
+        for comment, username in result.all()
+    ]
+
+
+@router.post("/{item_id}/comments", response_model=CatalogCommentResponse, status_code=status.HTTP_201_CREATED)
+async def create_catalog_comment(
+    item_id: uuid.UUID,
+    request: Request,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    user = await _get_current_user(request, db)
+    item = await _get_catalog_item(item_id, db)
+    content = str(payload.get("content", "")).strip()
+    if not content:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Comment content is required")
+
+    comment = CatalogItemComment(id=uuid.uuid4(), catalog_item_id=item.id, user_id=user.id, content=content[:2000])
+    db.add(comment)
+    await db.flush()
+    count_result = await db.execute(select(func.count(CatalogItemComment.id)).where(CatalogItemComment.catalog_item_id == item.id))
+    item.comment_count = count_result.scalar_one() or 0
+    await db.commit()
+    return CatalogCommentResponse(
+        id=comment.id,
+        catalog_item_id=comment.catalog_item_id,
+        content=comment.content,
+        created_at=comment.created_at,
+        author_username=user.username,
+    )
+
+
+@router.get("/{item_id}/install")
+async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    item = await _get_catalog_item(item_id, db)
+    svc = GitCatalogService(db)
+    try:
+        path = svc.resolve_catalog_path(item.git_path)
+    except (RuntimeError, FileNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        if path.is_file():
+            archive.write(path, arcname=path.name)
+        else:
+            for child in path.rglob("*"):
+                if child.is_file():
+                    archive.write(child, arcname=child.relative_to(path.parent).as_posix())
+    zip_buffer.seek(0)
+    filename = f"{item.kind}-{item.slug}.zip"
+    return StreamingResponse(
+        iter([zip_buffer.getvalue()]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )

@@ -77,7 +77,7 @@ class EmailService:
         """
         reset_url = f"{APP_BASE_URL}/pages/reset-password.html?token={reset_token}"
 
-        subject = "Reset your UX Agents Store password"
+        subject = "Reset your UX AI Store password"
         body = (
             f"<h2>Password Reset Request</h2>"
             f"<p>Hi <strong>{username}</strong>,</p>"
@@ -97,12 +97,27 @@ class EmailService:
     async def _send(self, to: str, subject: str, html_body: str, reset_url: str = "") -> None:
         """
         Send email. Priority:
-          1. Microsoft Graph API    — when AZURE_TENANT_ID + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET set
-          2. Office 365 SMTP        — when SMTP_EMAIL + SMTP_PASSWORD env vars are set
-          3. SendGrid               — when SENDGRID_API_KEY env var is set
-          4. Log-only fallback      — prints reset URL to server console
+          1. Outlook COM automation  — when running on Windows with Outlook installed
+          2. Microsoft Graph API     — when AZURE_TENANT_ID + AZURE_CLIENT_ID + AZURE_CLIENT_SECRET set
+          3. Office 365 SMTP         — when SMTP_EMAIL + SMTP_PASSWORD env vars are set
+          4. SendGrid                — when SENDGRID_API_KEY env var is set
+          5. Log-only fallback       — prints reset URL to server console
         """
-        # ── 1. Try Microsoft Graph API ────────────────────────────────────
+        # ── 1. Try Outlook COM automation (local Outlook) ─────────────────
+        if os.name == "nt" and os.environ.get("DISABLE_OUTLOOK_EMAIL", "").lower() not in ("1", "true", "yes"):
+            try:
+                await asyncio.wait_for(
+                    asyncio.get_event_loop().run_in_executor(
+                        None, self._send_via_outlook, to, subject, html_body
+                    ),
+                    timeout=30,
+                )
+                logger.info("Email sent via Outlook COM", to=to, subject=subject)
+                return
+            except Exception as exc:
+                logger.warning("Outlook COM send failed", error=str(exc))
+
+        # ── 2. Try Microsoft Graph API ────────────────────────────────────
         if AZURE_TENANT_ID and AZURE_CLIENT_ID and AZURE_CLIENT_SECRET and FROM_EMAIL:
             try:
                 await asyncio.get_event_loop().run_in_executor(
@@ -145,8 +160,24 @@ class EmailService:
         print(f"{'='*60}\n")
 
     @staticmethod
+    def _send_via_outlook(to: str, subject: str, html_body: str) -> None:
+        """Send via the local Outlook desktop app using COM automation (Windows only)."""
+        import pythoncom
+        import win32com.client as win32
+
+        pythoncom.CoInitialize()
+        try:
+            outlook = win32.Dispatch("Outlook.Application")
+            mail = outlook.CreateItem(0)  # 0 = olMailItem
+            mail.To = to
+            mail.Subject = subject
+            mail.HTMLBody = html_body
+            mail.Send()
+        finally:
+            pythoncom.CoUninitialize()
+
+    @staticmethod
     def _send_via_graph_api(to: str, subject: str, html_body: str) -> None:
-        """Send via Microsoft Graph API using client credentials (no Outlook install needed)."""
         import msal
         import requests as req
 

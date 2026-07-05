@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UX Agents Store - Discover &amp; Manage VS Code Agents</title>
+    <title>UX AI Store - Discover &amp; Manage VS Code Agents</title>
     <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -15,12 +15,28 @@
 <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
         <span>🤖</span>
-        <span class="brand-text">UX Agents Store</span>
+        <span class="brand-text">UX AI Store</span>
     </div>
     <nav class="sidebar-nav">
         <a href="#" class="sidebar-link active" data-page="discoverPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-            <span>Discover</span>
+            <span>Agents</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="skillsPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            <span>Skills</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="scriptsPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Scripts</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="mcpServersPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="8" x="4" y="4" rx="2"/><rect width="16" height="8" x="4" y="12" rx="2"/><path d="M8 8h.01M8 16h.01"/></svg>
+            <span>MCP-servers</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="hooksPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7v6a3 3 0 0 0 6 0V5a3 3 0 0 0-6 0v1"/><path d="M7 17a5 5 0 0 0 10 0"/></svg>
+            <span>Hooks</span>
         </a>
         <a href="#" class="sidebar-link" data-page="myAgentsPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
@@ -50,7 +66,7 @@
         <button class="hamburger" id="hamburger" aria-label="Open menu">
             <span></span><span></span><span></span>
         </button>
-        <span class="topbar-brand">🤖 UX Agents Store</span>
+        <span class="topbar-brand">🤖 UX AI Store</span>
         <a href="#" class="topbar-auth" id="topbarAuthLink">Sign In</a>
     </header>
 
@@ -118,6 +134,30 @@
             </div>
         </section>
 
+        <section id="skillsPage" class="page catalog-page" data-kind="skills" data-title="Skills">
+            <div class="page-header"><h1>Skills</h1><button class="btn btn-primary" onclick="openPublishForKind('skills')">+ Add Skill</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="skills" placeholder="Search skills"></div>
+            <div id="skillsCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="scriptsPage" class="page catalog-page" data-kind="scripts" data-title="Scripts">
+            <div class="page-header"><h1>Scripts</h1><button class="btn btn-primary" onclick="openPublishForKind('scripts')">+ Add Script</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="scripts" placeholder="Search scripts"></div>
+            <div id="scriptsCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="mcpServersPage" class="page catalog-page" data-kind="mcp-servers" data-title="MCP-servers">
+            <div class="page-header"><h1>MCP-servers</h1><button class="btn btn-primary" onclick="openPublishForKind('mcp-servers')">+ Add Server</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="mcp-servers" placeholder="Search MCP servers"></div>
+            <div id="mcpServersCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="hooksPage" class="page catalog-page" data-kind="hooks" data-title="Hooks">
+            <div class="page-header"><h1>Hooks</h1><button class="btn btn-primary" onclick="openPublishForKind('hooks')">+ Add Hook</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="hooks" placeholder="Search hooks"></div>
+            <div id="hooksCatalogList" class="catalog-list"></div>
+        </section>
+
         <!-- My Agents Page -->
         <section id="myAgentsPage" class="page">
             <div class="page-header">
@@ -137,10 +177,26 @@
             </div>
             <div class="form-card">
                 <form id="publishForm" onsubmit="publishAgent(event)">
+                    <div class="form-group">
+                        <label for="publishKind">Item Type *</label>
+                        <select id="publishKind" name="publishKind" required onchange="onPublishKindChange()">
+                            <option value="agents">Agent</option>
+                            <option value="skills">Skill</option>
+                            <option value="scripts">Script</option>
+                            <option value="mcp-servers">MCP-server</option>
+                            <option value="hooks">Hook</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group" id="catalogItemNameGroup" style="display:none">
+                        <label for="catalogItemName">Item Name *</label>
+                        <input type="text" id="catalogItemName" name="catalogItemName" placeholder="Folder or item name in git">
+                    </div>
+
                     <!-- Step 1: Upload files -->
                     <div class="form-group">
-                        <label style="font-weight:600">Agent File <span style="color:#c0392b">*</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
+                        <label id="primaryFileLabel" style="font-weight:600">Agent File <span style="color:#c0392b">*</span></label>
+                        <small id="primaryFileHelp" style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
                         <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip" required>
                     </div>
 
@@ -176,6 +232,11 @@
 
                     <!-- Analysis status area -->
                     <div id="analyzeStatus" class="analyze-status" style="display:none"></div>
+
+                    <div id="catalogPublishActions" class="form-actions" style="display:none">
+                        <button type="submit" class="btn btn-primary" id="catalogPublishSubmitBtn">Upload to Git Branch</button>
+                        <button type="button" class="btn btn-ghost" onclick="navigateTo('discoverPage')">Cancel</button>
+                    </div>
 
                     <!-- Step 2: Fields auto-filled by LLM (editable) -->
                     <div id="publishFormFields" style="display:none">
@@ -221,7 +282,7 @@
                             <label for="agentTerms">I agree to the <a href="#" class="link">Terms of Service</a></label>
                         </div>
                         <div class="form-actions">
-                            <button type="submit" class="btn btn-primary">Publish Agent</button>
+                            <button type="submit" class="btn btn-primary" id="publishSubmitBtn">Publish Agent</button>
                             <button type="button" class="btn btn-ghost" onclick="navigateTo('discoverPage')">Cancel</button>
                         </div>
                     </div>

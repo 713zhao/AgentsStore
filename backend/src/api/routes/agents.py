@@ -633,22 +633,71 @@ async def create_agent(
     final_description = description.strip() if description and description.strip() else None
     final_manual = manual.strip() if manual and manual.strip() else None
 
+    git_attached_files: List[dict] = []
+    git_agent_path: Optional[str] = None
+    git_skills_path: Optional[str] = None
+    git_tools_path: Optional[str] = None
+    author_username_for_git = str(author_id)
+    author_email_for_git: Optional[str] = None
+
+    if settings.storage_backend != "json":
+        from ...models import User
+        user_result = await db.execute(select(User).where(User.id == author_id))
+        current_user = user_result.scalar_one_or_none()
+        if current_user:
+            author_username_for_git = current_user.username or current_user.email.split("@", 1)[0]
+            author_email_for_git = current_user.email
+
+    try:
+        from ...services.git_catalog_service import GitCatalogService
+        git_svc = GitCatalogService(db)
+        agent_upload = await git_svc.upload_files(
+            kind="agents",
+            username=author_username_for_git,
+            email=author_email_for_git,
+            files=[agent_file],
+            item_name=name,
+        )
+        git_agent_path = agent_upload["paths"][0] if agent_upload.get("paths") else None
+        if git_agent_path:
+            git_attached_files.append({"name": agent_file.filename, "type": "agent", "path": git_agent_path})
+
+        if skill_files:
+            skill_upload = await git_svc.upload_files(
+                kind="skills",
+                username=author_username_for_git,
+                email=author_email_for_git,
+                files=skill_files,
+                item_name=name,
+            )
+            for path in skill_upload.get("paths", []):
+                git_attached_files.append({"name": path.rsplit("/", 1)[-1], "type": "skill", "path": path})
+            git_skills_path = skill_upload.get("paths", [None])[0]
+
+        if tool_files:
+            tool_upload = await git_svc.upload_files(
+                kind="scripts",
+                username=author_username_for_git,
+                email=author_email_for_git,
+                files=tool_files,
+                item_name=name,
+            )
+            for path in tool_upload.get("paths", []):
+                git_attached_files.append({"name": path.rsplit("/", 1)[-1], "type": "script", "path": path})
+            git_tools_path = tool_upload.get("paths", [None])[0]
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Git upload failed: {exc}")
+
+    agent_file.file.seek(0)
+    for upload in (skill_files or []) + (tool_files or []):
+        upload.file.seek(0)
+
     if settings.storage_backend == "json":
         # Debug mode: skip file processing and DB, store in memory
         from ...services.mock_data_service import MockAgentData
         from ...services.mock_auth_service import MockAuthService
         user = MockAuthService.get_user_by_id(str(author_id))
         author_username = user["username"] if user else str(author_id)
-        # Build attached_files list from uploaded filenames
-        _skill_names = [f.filename for f in (skill_files or []) if f and f.filename]
-        _tool_names  = [f.filename for f in (tool_files  or []) if f and f.filename]
-        _attached: List[dict] = []
-        if agent_file.filename:
-            _attached.append({"name": agent_file.filename, "type": "agent", "path": f".github/agents/{agent_file.filename}"})
-        for fn in _skill_names:
-            _attached.append({"name": fn, "type": "skill", "path": f".github/skills/{fn}"})
-        for fn in _tool_names:
-            _attached.append({"name": fn, "type": "tool", "path": f".github/tools/{fn}"})
         agent = MockAgentData.create_agent(
             author_id=str(author_id),
             author_username=author_username,
@@ -659,7 +708,7 @@ async def create_agent(
             repository_url=repository_url,
             license=license or "MIT",
             contributors=clean_contributors or None,
-            attached_files=_attached or None,
+            attached_files=git_attached_files or None,
         )
         return AgentCreateResponse(
             agent_id=agent["id"],
@@ -688,9 +737,16 @@ async def create_agent(
         repository_url=repository_url,
         license=license or "MIT",
         contributors=clean_contributors or None,
-        agent_file_path=processed["agent_file_path"],
-        skills_file_path=processed["skills_file_path"],
+        attached_files=git_attached_files or None,
+        agent_file_path=git_agent_path or processed["agent_file_path"],
+        skills_file_path=git_skills_path or processed["skills_file_path"],
+        tools_file_path=git_tools_path,
     )
+
+    if git_agent_path:
+        agent.source_kind = "agents"
+        agent.source_git_path = git_agent_path
+        await db.commit()
 
     return AgentCreateResponse(
         agent_id=agent.id,

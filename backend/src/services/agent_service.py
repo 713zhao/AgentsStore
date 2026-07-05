@@ -159,8 +159,10 @@ class AgentService:
         repository_url: Optional[str] = None,
         license: str = "MIT",
         contributors: Optional[List[str]] = None,
+        attached_files: Optional[List[dict]] = None,
         agent_file_path: Optional[str] = None,
         skills_file_path: Optional[str] = None,
+        tools_file_path: Optional[str] = None,
     ) -> Agent:
         """Create a new Agent + initial v1.0.0 AgentVersion."""
         slug = _make_slug(name)
@@ -177,6 +179,7 @@ class AgentService:
             repository_url=repository_url,
             license=license,
             contributors=json.dumps(contributors) if contributors else None,
+            attached_files=json.dumps(attached_files) if attached_files else None,
             is_active=True,
         )
         self.db.add(agent)
@@ -188,6 +191,7 @@ class AgentService:
             version_number="1.0.0",
             agent_file_path=agent_file_path,
             skills_file_path=skills_file_path,
+            tools_file_path=tools_file_path,
             description=description,
             manual=manual,
             is_active=True,

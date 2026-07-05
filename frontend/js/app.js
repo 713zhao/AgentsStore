@@ -310,10 +310,187 @@ function navigateTo(page) {
             // Pre-fill contributors with current user immediately
             const _curUsername = _getCurrentUsername();
             setContributors(_curUsername ? [_curUsername] : ['']);
+            onPublishKindChange();
+        } else if (["skillsPage", "scriptsPage", "mcpServersPage", "hooksPage"].includes(page)) {
+            const section = document.getElementById(page);
+            if (section) loadCatalogItems(section.dataset.kind);
         }
     }
 
     window.scrollTo(0, 0);
+}
+
+// ============================================================
+// Git Catalog Pages
+// ============================================================
+
+const CATALOG_PAGE_BY_KIND = {
+    'skills': 'skillsPage',
+    'scripts': 'scriptsPage',
+    'mcp-servers': 'mcpServersPage',
+    'hooks': 'hooksPage',
+};
+
+// Page the detail view should return to when the Back button is pressed.
+let _detailBackTarget = 'discoverPage';
+
+const CATALOG_LIST_BY_KIND = {
+    'skills': 'skillsCatalogList',
+    'scripts': 'scriptsCatalogList',
+    'mcp-servers': 'mcpServersCatalogList',
+    'hooks': 'hooksCatalogList',
+};
+
+async function loadCatalogItems(kind) {
+    const listId = CATALOG_LIST_BY_KIND[kind];
+    const list = document.getElementById(listId);
+    if (!list) return;
+    list.innerHTML = '<div class="loading inline-loading"><div class="spinner"></div><p>Loading items...</p></div>';
+
+    const input = document.querySelector(`.catalog-search[data-kind="${kind}"]`);
+    const params = new URLSearchParams({ page: '1', limit: '100' });
+    const search = input ? input.value.trim() : '';
+    if (search) params.set('search', search);
+
+    try {
+        const data = await api.get(`/catalog/${encodeURIComponent(kind)}?${params.toString()}`);
+        const items = data.items || [];
+        if (!items.length) {
+            list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>The git main branch does not have matching items yet.</p></div>';
+            return;
+        }
+        list.innerHTML = items.map(renderCatalogItem).join('');
+    } catch (error) {
+        list.innerHTML = `<p class="error-message">Failed to load ${escapeHtml(kind)}: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+function renderCatalogItem(item) {
+    const author = item.author_name || item.author_email || 'Unknown author';
+    const likes = Number(item.like_count) || 0;
+    const comments = Number(item.comment_count) || 0;
+    const id = escapeHtml(item.id);
+    const name = escapeHtml(item.name || 'Unnamed item');
+    const itemIdArg = escapeHtml(JSON.stringify(item.id || ''));
+    const itemNameArg = escapeHtml(JSON.stringify(item.name || 'Unnamed item'));
+    const kind = escapeHtml(item.kind || 'catalog');
+    const shortDesc = escapeHtml(truncateWords(item.description || 'No description available yet.', 30));
+    return `
+<article class="agent-card catalog-card" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
+    <div class="agent-card-body">
+        <div class="agent-card-top">
+            <span class="category badge">${kind}</span>
+            <h3 class="agent-card-name">${name}</h3>
+            <p class="agent-card-author">by ${escapeHtml(author)}</p>
+        </div>
+        <p class="agent-card-desc">${shortDesc}</p>
+    </div>
+    <div class="agent-card-footer">
+        <div class="card-stats">
+            <button class="like-btn" data-id="${id}" data-liked="false" onclick="event.stopPropagation(); toggleCatalogLikeOnCard('${id}', this)" aria-label="${likes} likes">♡ ${likes}</button>
+            <button class="comment-count-btn" onclick="event.stopPropagation(); openCatalogCommentsModal(${itemIdArg}, ${itemNameArg})" aria-label="${comments} comments">💬 ${comments}</button>
+        </div>
+        <div class="card-actions">
+            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); installCatalogItem(${itemIdArg}, ${itemNameArg})">Install</button>
+        </div>
+    </div>
+</article>`;
+}
+
+/** Guard catalog card clicks so inner buttons/links never trigger the detail view. */
+function handleCatalogCardClick(event, itemId) {
+    if (event.target.closest('button, a')) return;
+    showCatalogDetail(itemId);
+}
+
+async function toggleCatalogLikeOnCard(itemId, btn) {
+    if (!state.isAuthenticated) { showModal(); return; }
+    const token = localStorage.getItem('auth_token');
+    const currentlyLiked = btn.dataset.liked === 'true';
+    const action = currentlyLiked ? 'unlike' : 'like';
+    try {
+        const res = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}/like`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ action }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        btn.dataset.liked = data.is_favorite ? 'true' : 'false';
+        btn.textContent = data.is_favorite ? `♥ ${data.like_count}` : `♡ ${data.like_count}`;
+        btn.style.color = data.is_favorite ? '#e74c3c' : '';
+    } catch (error) {
+        showNotification('Could not update like: ' + error.message, 'error');
+    }
+}
+
+async function installCatalogItem(itemId, itemName) {
+    try {
+        const resp = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}/install`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${itemName || 'catalog-item'}.zip`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showNotification(`Downloading ${itemName || 'item'}…`, 'success');
+    } catch (error) {
+        showNotification('Install download failed: ' + error.message, 'error');
+    }
+}
+
+function openPublishForKind(kind) {
+    navigateTo('publishPage');
+    const select = document.getElementById('publishKind');
+    if (select) select.value = kind;
+    onPublishKindChange();
+    document.querySelectorAll('.sidebar-link[data-page]').forEach(l => {
+        l.classList.toggle('active', l.getAttribute('data-page') === 'publishPage');
+    });
+}
+
+function onPublishKindChange() {
+    const kind = document.getElementById('publishKind')?.value || 'agents';
+    const isAgent = kind === 'agents';
+    const title = document.querySelector('#publishPage .page-header h1');
+    const nameGroup = document.getElementById('catalogItemNameGroup');
+    const primaryLabel = document.getElementById('primaryFileLabel');
+    const primaryHelp = document.getElementById('primaryFileHelp');
+    const fileInput = document.getElementById('agentFile');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const agentFields = document.getElementById('publishFormFields');
+    const catalogActions = document.getElementById('catalogPublishActions');
+    const skillGroup = document.getElementById('skillFilesList')?.closest('.form-group');
+    const toolGroup = document.getElementById('toolFilesList')?.closest('.form-group');
+
+    if (title) title.textContent = isAgent ? 'Publish an Agent' : `Upload ${_catalogKindLabel(kind)}`;
+    if (nameGroup) nameGroup.style.display = isAgent ? 'none' : 'block';
+    if (primaryLabel) primaryLabel.innerHTML = isAgent ? 'Agent File <span style="color:#c0392b">*</span>' : 'Files <span style="color:#c0392b">*</span>';
+    if (primaryHelp) primaryHelp.innerHTML = isAgent
+        ? 'Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code>'
+        : 'Files will be committed under the matching folder in the git branch.';
+    if (fileInput) {
+        fileInput.multiple = !isAgent;
+        fileInput.accept = isAgent ? '.md,.txt,.zip' : '';
+    }
+    if (analyzeBtn) analyzeBtn.style.display = isAgent && fileInput && fileInput.files.length ? 'inline-flex' : 'none';
+    if (agentFields) agentFields.style.display = isAgent && agentFields.style.display === 'block' ? 'block' : 'none';
+    if (catalogActions) catalogActions.style.display = isAgent ? 'none' : 'flex';
+    if (skillGroup) skillGroup.style.display = isAgent ? 'block' : 'none';
+    if (toolGroup) toolGroup.style.display = isAgent ? 'block' : 'none';
+}
+
+function _catalogKindLabel(kind) {
+    return ({
+        'skills': 'Skill',
+        'scripts': 'Script',
+        'mcp-servers': 'MCP-server',
+        'hooks': 'Hook',
+    })[kind] || 'Item';
 }
 
 // ============================================================
@@ -452,6 +629,7 @@ function _renderMarkdownInSpa(md) {
 
 /** Open the detail view for an agent within the SPA. */
 async function showAgentDetail(agentId) {
+    _detailBackTarget = 'discoverPage';
     navigateTo('agentDetailPage');
     const container = document.getElementById('agentDetailContent');
     if (!container) return;
@@ -534,6 +712,73 @@ async function showAgentDetail(agentId) {
     } catch (err) {
         console.error('Failed to load agent detail:', err);
         container.innerHTML = '<p class="error-message">Failed to load agent details. Please try again.</p>';
+    }
+}
+
+async function showCatalogDetail(itemId) {
+    navigateTo('agentDetailPage');
+    const container = document.getElementById('agentDetailContent');
+    if (!container) return;
+    container.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading…</p></div>';
+
+    try {
+        const token = localStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { container.innerHTML = '<p class="error-message">Item not found.</p>'; return; }
+        const item = await r.json();
+
+        const _e = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        // Remember which catalog page to return to when Back is pressed
+        _detailBackTarget = CATALOG_PAGE_BY_KIND[item.kind] || 'discoverPage';
+        const author = item.author_name || item.author_email || 'Unknown author';
+        const likes = Number(item.like_count) || 0;
+        const idArg = JSON.stringify(item.id || '');
+        const nameArg = JSON.stringify(item.name || 'Unnamed item');
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        const tagsHtml = tags.length
+            ? `<div class="detail-tags">${tags.map(t => `<span class="badge">${_e(t)}</span>`).join(' ')}</div>`
+            : '';
+        const contentHtml = item.content
+            ? _renderMarkdownInSpa(item.content)
+            : '<p style="color:var(--text-muted);font-style:italic">No content preview available.</p>';
+
+        container.innerHTML = `
+<div class="detail-view">
+  <div class="detail-header">
+    <div class="detail-header-main">
+      <h1 class="detail-title">${_e(item.name || '')}</h1>
+      <span class="category badge">${_e(item.kind || 'catalog')}</span>
+    </div>
+    <div class="detail-header-actions">
+      <button class="btn btn-primary" onclick='installCatalogItem(${idArg}, ${nameArg})'>Install</button>
+      <button id="spaLikeBtn" class="like-btn" data-id="${_e(item.id)}" data-liked="false"
+        onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
+      <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>
+    </div>
+  </div>
+
+  <div class="detail-meta">
+    <span class="detail-meta-item">👤 ${_e(author)}</span>
+    <span class="detail-meta-item">🏷 ${_e(item.kind || 'catalog')}</span>
+    ${item.git_path ? `<span class="detail-meta-item">📁 ${_e(item.git_path)}</span>` : ''}
+  </div>
+
+  <section class="detail-section">
+    <h2>Description</h2>
+    <p>${_e(item.description || 'No description available yet.')}</p>
+    ${tagsHtml}
+  </section>
+
+  <section class="detail-section">
+    <h2>Details</h2>
+    <div class="detail-manual">${contentHtml}</div>
+  </section>
+</div>`;
+    } catch (err) {
+        console.error('Failed to load catalog detail:', err);
+        container.innerHTML = '<p class="error-message">Failed to load details. Please try again.</p>';
     }
 }
 
@@ -788,9 +1033,11 @@ async function submitEditAgent(event) {
 // ============================================================
 
 let _commentsAgentId = null;
+let _commentsResourceType = 'agent';
 
 async function openCommentsModal(agentId, agentName) {
     _commentsAgentId = agentId;
+    _commentsResourceType = 'agent';
     document.getElementById('commentsModalTitle').textContent = `Comments — ${agentName}`;
     document.getElementById('commentContent').value = '';
     document.getElementById('commentsModal').style.display = 'flex';
@@ -802,16 +1049,34 @@ async function openCommentsModal(agentId, agentName) {
     await loadComments(agentId);
 }
 
+async function openCatalogCommentsModal(itemId, itemName) {
+    _commentsAgentId = itemId;
+    _commentsResourceType = 'catalog';
+    document.getElementById('commentsModalTitle').textContent = `Comments — ${itemName}`;
+    document.getElementById('commentContent').value = '';
+    document.getElementById('commentsModal').style.display = 'flex';
+
+    const isLoggedIn = !!localStorage.getItem('auth_token');
+    document.getElementById('commentForm').style.display = isLoggedIn ? 'block' : 'none';
+    document.getElementById('commentsLoginPrompt').style.display = isLoggedIn ? 'none' : 'block';
+
+    await loadComments(itemId);
+}
+
 function closeCommentsModal() {
     document.getElementById('commentsModal').style.display = 'none';
     _commentsAgentId = null;
+    _commentsResourceType = 'agent';
 }
 
 async function loadComments(agentId) {
     const list = document.getElementById('commentsList');
     list.innerHTML = '<p class="comments-loading">Loading comments…</p>';
     try {
-        const res = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(agentId)}/comments`);
+        const endpoint = _commentsResourceType === 'catalog'
+            ? `${API_BASE_URL}/catalog/${encodeURIComponent(agentId)}/comments`
+            : `${API_BASE_URL}/agents/${encodeURIComponent(agentId)}/comments`;
+        const res = await fetch(endpoint);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const comments = await res.json();
         if (comments.length === 0) {
@@ -839,7 +1104,10 @@ async function submitComment(event) {
     if (!content) return;
     try {
         const token = localStorage.getItem('auth_token');
-        const res = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(_commentsAgentId)}/comments`, {
+        const endpoint = _commentsResourceType === 'catalog'
+            ? `${API_BASE_URL}/catalog/${encodeURIComponent(_commentsAgentId)}/comments`
+            : `${API_BASE_URL}/agents/${encodeURIComponent(_commentsAgentId)}/comments`;
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -854,7 +1122,9 @@ async function submitComment(event) {
         document.getElementById('commentContent').value = '';
         await loadComments(_commentsAgentId);
         // Update the comment count button on the agent card immediately
-        const _card = document.querySelector(`[data-agent-id="${_commentsAgentId}"]`);
+        const _card = _commentsResourceType === 'catalog'
+            ? document.querySelector(`[data-catalog-id="${_commentsAgentId}"]`)
+            : document.querySelector(`[data-agent-id="${_commentsAgentId}"]`);
         if (_card) {
             const _btn = _card.querySelector('.comment-count-btn');
             if (_btn) {
@@ -863,8 +1133,10 @@ async function submitComment(event) {
                 _btn.setAttribute('aria-label', `${_cur + 1} comments`);
             }
         }
-        const _agentIdx = state.agents.findIndex(a => String(a.id) === String(_commentsAgentId));
-        if (_agentIdx !== -1) state.agents[_agentIdx].comment_count = (state.agents[_agentIdx].comment_count || 0) + 1;
+        if (_commentsResourceType === 'agent') {
+            const _agentIdx = state.agents.findIndex(a => String(a.id) === String(_commentsAgentId));
+            if (_agentIdx !== -1) state.agents[_agentIdx].comment_count = (state.agents[_agentIdx].comment_count || 0) + 1;
+        }
     } catch (err) {
         showNotification('Failed to post comment: ' + err.message, 'error');
     }
@@ -876,6 +1148,8 @@ async function submitComment(event) {
 
 /** Show/hide the Analyze button whenever the agent file input changes */
 function onAgentFileChange(file) {
+    const kind = document.getElementById('publishKind')?.value || 'agents';
+    if (kind !== 'agents') return;
     const btn = document.getElementById('analyzeBtn');
     if (btn) btn.style.display = file ? 'inline-flex' : 'none';
     // Reset analysis status when a new file is chosen
@@ -1090,6 +1364,12 @@ async function publishAgent(event) {
         return;
     }
 
+    const publishKind = document.getElementById('publishKind')?.value || 'agents';
+    if (publishKind !== 'agents') {
+        await publishCatalogItem(publishKind);
+        return;
+    }
+
     // Build FormData manually — HTML field names differ from backend param names
     const formData = new FormData();
 
@@ -1141,6 +1421,39 @@ async function publishAgent(event) {
         navigateTo('myAgentsPage');
     } catch (error) {
         showNotification('Failed to publish agent: ' + error.message, 'error');
+    }
+}
+
+async function publishCatalogItem(kind) {
+    const fileInput = document.getElementById('agentFile');
+    const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+    if (!files.length) {
+        showNotification('Please select at least one file.', 'error');
+        return;
+    }
+
+    const itemName = (document.getElementById('catalogItemName')?.value || '').trim();
+    if (kind !== 'hooks' && !itemName) {
+        showNotification('Item name is required.', 'error');
+        return;
+    }
+
+    const formData = new FormData();
+    if (itemName) formData.append('item_name', itemName);
+    files.forEach(file => formData.append('files', file));
+
+    try {
+        const result = await api.uploadFile(`/catalog/${encodeURIComponent(kind)}/upload`, formData);
+        showNotification(`Uploaded to ${result.branch}`, 'success');
+        document.getElementById('publishForm').reset();
+        onPublishKindChange();
+        const targetPage = CATALOG_PAGE_BY_KIND[kind] || 'discoverPage';
+        navigateTo(targetPage);
+        document.querySelectorAll('.sidebar-link[data-page]').forEach(l => {
+            l.classList.toggle('active', l.getAttribute('data-page') === targetPage);
+        });
+    } catch (error) {
+        showNotification('Upload failed: ' + error.message, 'error');
     }
 }
 
@@ -1264,11 +1577,8 @@ function showSignInForm() {
                 const data = await res.json();
                 if (res.ok) {
                     if (forgotOk)  {
-                        let msg = data.message || "Reset link sent! Check your inbox.";
-                        if (data.debug_reset_url) {
-                            msg += `<br><br><strong>Dev mode:</strong> <a href="${data.debug_reset_url}" style="color:#6366f1;word-break:break-all;">${data.debug_reset_url}</a>`;
-                        }
-                        forgotOk.innerHTML = msg;
+                        forgotOk.innerHTML = data.message
+                            || "If an account with that address exists, a password reset email has been sent. Please check your inbox.";
                         forgotOk.style.display = "block";
                     }
                     if (forgotBtn)   forgotBtn.style.display = "none";
@@ -1491,6 +1801,14 @@ document.addEventListener("DOMContentLoaded", () => {
         onAgentFileChange(file || null);
     });
 
+    document.querySelectorAll('.catalog-search').forEach((input) => {
+        let timer = null;
+        input.addEventListener('input', () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => loadCatalogItems(input.dataset.kind), 250);
+        });
+    });
+
     // Legacy search button (fallback if search.js not present)
     document.getElementById("searchBtn")?.addEventListener("click", searchAgents);
 
@@ -1583,7 +1901,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Back button on agent detail page
     document.getElementById("backBtn")?.addEventListener("click", () => {
-        navigateTo("discoverPage");
+        navigateTo(_detailBackTarget || "discoverPage");
     });
 
     // Auto-load agents on the discovery page
@@ -1600,4 +1918,10 @@ function escapeHtml(text) {
     const div = document.createElement("div");
     div.textContent = text;
     return div.innerHTML;
+}
+
+function truncateWords(text, maxWords) {
+    const words = String(text).trim().split(/\s+/);
+    if (words.length <= maxWords) return words.join(' ');
+    return words.slice(0, maxWords).join(' ') + '...';
 }
