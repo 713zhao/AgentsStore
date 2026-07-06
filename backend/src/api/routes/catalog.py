@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
-from ...models import CatalogItem, CatalogItemComment, CatalogItemLike, User
+from ...models import Agent, CatalogItem, CatalogItemComment, CatalogItemLike, User
 from ...schemas import CatalogCommentResponse, CatalogListResponse, CatalogUploadResponse, LikeRequest, LikeResponse
 from ...security.jwt_handler import decode_access_token
 from ...services.git_catalog_service import CATALOG_KINDS, GitCatalogService
@@ -46,6 +46,13 @@ async def _get_current_user(request: Request, db: AsyncSession) -> User:
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
+
+
+async def _require_admin(request: Request, db: AsyncSession) -> User:
+    user = await _get_current_user(request, db)
+    if not user.is_maintainer:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     return user
 
 
@@ -88,6 +95,74 @@ async def get_catalog_detail(item_id: uuid.UUID, db: AsyncSession = Depends(get_
         return await svc.get_item_detail(item_id)
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catalog item not found")
+
+
+@router.get("/agent/{agent_id}")
+async def get_catalog_for_agent(agent_id: uuid.UUID, db: AsyncSession = Depends(get_db)):
+    """Resolve the git-backed catalog item that corresponds to an agent (for admin editing)."""
+    result = await db.execute(select(Agent).where(Agent.id == agent_id))
+    agent = result.scalar_one_or_none()
+    if not agent or not agent.source_git_path:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No catalog item for this agent")
+    item_result = await db.execute(
+        select(CatalogItem).where(
+            CatalogItem.kind == "agents",
+            CatalogItem.git_path == agent.source_git_path,
+            CatalogItem.is_active == True,  # noqa: E712
+        )
+    )
+    item = item_result.scalar_one_or_none()
+    if not item:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No catalog item for this agent")
+    svc = GitCatalogService(db)
+    return await svc.get_item_detail(item.id)
+
+
+@router.put("/{item_id}")
+async def edit_catalog_item(
+    item_id: uuid.UUID,
+    request: Request,
+    payload: dict,
+    db: AsyncSession = Depends(get_db),
+):
+    """Admin-only: edit a catalog card and commit the change to the main branch."""
+    user = await _require_admin(request, db)
+    item = await _get_catalog_item(item_id, db)
+    svc = GitCatalogService(db)
+    author_name = user.username or user.email.split("@", 1)[0]
+    contributors = payload.get("contributors")
+    if isinstance(contributors, str):
+        contributors = [c.strip() for c in contributors.split(",")]
+    try:
+        return await svc.edit_item_on_main(
+            item,
+            name=payload.get("name"),
+            description=payload.get("description"),
+            content=payload.get("content"),
+            author_name=author_name,
+            author_email=user.email,
+            category=payload.get("category"),
+            contributors=contributors,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
+@router.post("/{item_id}/generate-description")
+async def generate_catalog_description(
+    item_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    save: bool = False,
+):
+    """Admin-only: analyze the item's files with AI and produce a fresh description."""
+    await _require_admin(request, db)
+    item = await _get_catalog_item(item_id, db)
+    svc = GitCatalogService(db)
+    try:
+        return await svc.generate_description(item, save=save)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
 

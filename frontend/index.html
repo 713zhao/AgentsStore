@@ -381,6 +381,45 @@
 <!-- Install Modal Container -->
 <div id="installModalContainer"></div>
 
+<!-- Admin: Edit Catalog Item (commits to main branch) -->
+<div id="catalogEditModal" class="modal" style="display:none">
+    <div class="modal-content">
+        <button class="close" onclick="closeCatalogEditModal()">&times;</button>
+        <h2>Edit (Admin)</h2>
+        <p id="catalogEditMeta" style="color:var(--text-muted);font-size:0.85rem;margin-top:-8px"></p>
+        <form id="catalogEditForm" onsubmit="submitCatalogEdit(event)">
+            <div class="form-group">
+                <label for="catalogEditName">Name</label>
+                <input type="text" id="catalogEditName" class="form-control" required maxlength="255">
+            </div>
+            <div class="form-group">
+                <label for="catalogEditCategory">Category</label>
+                <input type="text" id="catalogEditCategory" class="form-control" maxlength="100" placeholder="e.g. testing, documentation, debugging">
+            </div>
+            <div class="form-group">
+                <label for="catalogEditAuthors">Authors / Contributors</label>
+                <input type="text" id="catalogEditAuthors" class="form-control" maxlength="1000" placeholder="Comma-separated names">
+                <small style="color:var(--text-muted)">Separate multiple authors with commas.</small>
+            </div>
+            <div class="form-group">
+                <label for="catalogEditDescription" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                    <span>Description</span>
+                    <button type="button" id="catalogEditAiBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateDescription(false)">🤖 AI Gen</button>
+                </label>
+                <textarea id="catalogEditDescription" class="form-control" rows="3" maxlength="2000"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="catalogEditContent">Content (README / main file)</label>
+                <textarea id="catalogEditContent" class="form-control" rows="14" style="font-family:monospace"></textarea>
+            </div>
+            <div class="form-group" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                <button type="button" class="btn btn-secondary" onclick="closeCatalogEditModal()">Cancel</button>
+                <button type="submit" id="catalogEditSaveBtn" class="btn btn-primary">Save to main</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script src="/js/auth.js"></script>
 <script src="/js/agent-cards.js"></script>
 <script src="/js/search.js"></script>

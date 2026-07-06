@@ -41,6 +41,7 @@ class TokenResponse(BaseModel):
     user_id: uuid.UUID
     token_type: str = "bearer"
     username: Optional[str] = None
+    is_maintainer: bool = False
 
 
 class RefreshTokenRequest(BaseModel):

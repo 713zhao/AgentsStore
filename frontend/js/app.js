@@ -129,8 +129,9 @@ async function signIn(identifier, password) {
         localStorage.setItem("user_id", response.user_id);
         const username = response.username || identifier;
         localStorage.setItem("auth_username", username);
-        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
-        state.currentUser = { id: response.user_id, username };
+        const _isAdmin = !!response.is_maintainer;
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username, isAdmin: _isAdmin, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username, isAdmin: _isAdmin };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -156,8 +157,9 @@ async function signUp(email, password, username) {
         localStorage.setItem("user_id", response.user_id);
         const resolvedUsername = response.username || username;
         localStorage.setItem("auth_username", resolvedUsername);
-        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username: resolvedUsername, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
-        state.currentUser = { id: response.user_id, username: resolvedUsername };
+        const _isAdmin = !!response.is_maintainer;
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username: resolvedUsername, isAdmin: _isAdmin, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username: resolvedUsername, isAdmin: _isAdmin };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -652,6 +654,10 @@ async function showAgentDetail(agentId) {
             : '';
         const liked = false; // default; we don't have per-user state on load
         const likes = Number(a.like_count) || 0;
+        const adminEditBtn = isAdminUser()
+            ? `<button class="btn btn-sm btn-secondary" onclick="openCatalogEditForAgent('${_e(a.id)}')">✏️ Edit</button>
+      <button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateFromAgent('${_e(a.id)}')" title="Analyze files and regenerate the description">🤖 AI Gen</button>`
+            : '';
 
         container.innerHTML = `
 <div class="detail-view">
@@ -665,6 +671,7 @@ async function showAgentDetail(agentId) {
       <button id="spaLikeBtn" class="like-btn" data-id="${_e(a.id)}" data-liked="false"
         onclick="toggleLikeOnCard('${_e(a.id)}', this)">♡ ${likes}</button>
       ${repoHtml}
+      ${adminEditBtn}
     </div>
   </div>
 
@@ -743,6 +750,16 @@ async function showCatalogDetail(itemId) {
         const contentHtml = item.content
             ? _renderMarkdownInSpa(item.content)
             : '<p style="color:var(--text-muted);font-style:italic">No content preview available.</p>';
+        const contributorsList = Array.isArray(item.contributors)
+            ? item.contributors.map(c => typeof c === 'string' ? c : (c && (c.name || c.email) || '')).filter(Boolean)
+            : [];
+        const contributorsHtml = contributorsList.length
+            ? `<span class="detail-meta-item">👥 ${_e(contributorsList.join(', '))}</span>`
+            : '';
+        const adminEditBtn = isAdminUser()
+            ? `<button class="btn btn-sm btn-secondary" onclick='openCatalogEdit(${idArg})'>✏️ Edit</button>
+      <button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick='aiGenerateFromDetail(${idArg})' title="Analyze files and regenerate the description">🤖 AI Gen</button>`
+            : '';
 
         container.innerHTML = `
 <div class="detail-view">
@@ -756,12 +773,15 @@ async function showCatalogDetail(itemId) {
       <button id="spaLikeBtn" class="like-btn" data-id="${_e(item.id)}" data-liked="false"
         onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
       <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>
+      ${adminEditBtn}
     </div>
   </div>
 
   <div class="detail-meta">
     <span class="detail-meta-item">👤 ${_e(author)}</span>
-    <span class="detail-meta-item">🏷 ${_e(item.kind || 'catalog')}</span>
+    ${contributorsHtml}
+    ${item.category ? `<span class="detail-meta-item">🏷 ${_e(item.category)}</span>` : ''}
+    <span class="detail-meta-item">📦 ${_e(item.kind || 'catalog')}</span>
     ${item.git_path ? `<span class="detail-meta-item">📁 ${_e(item.git_path)}</span>` : ''}
   </div>
 
@@ -779,6 +799,237 @@ async function showCatalogDetail(itemId) {
     } catch (err) {
         console.error('Failed to load catalog detail:', err);
         container.innerHTML = '<p class="error-message">Failed to load details. Please try again.</p>';
+    }
+}
+
+// ============================================================
+// Admin editing (maintainers only) — edit catalog items on main branch
+// ============================================================
+
+/** True if the currently signed-in user is an admin/maintainer. */
+function isAdminUser() {
+    if (state.currentUser && state.currentUser.isAdmin) return true;
+    try {
+        const _au = JSON.parse(localStorage.getItem('auth_user') || sessionStorage.getItem('auth_user') || 'null');
+        return !!(_au && _au.isAdmin);
+    } catch (_) { return false; }
+}
+
+let _editingCatalogItem = null;
+
+/** Open the admin edit modal for a catalog item, prefilled from its detail. */
+async function openCatalogEdit(itemId) {
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { showNotification('Could not load item for editing.', 'error'); return; }
+        const item = await r.json();
+        _showCatalogEditModal(item);
+    } catch (err) {
+        console.error('openCatalogEdit failed:', err);
+        showNotification('Could not open editor.', 'error');
+    }
+}
+
+/** Open the admin edit modal for an agent by resolving its catalog item. */
+async function openCatalogEditForAgent(agentId) {
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/agent/${encodeURIComponent(agentId)}`, { headers });
+        if (r.status === 404) {
+            showNotification('This agent is not backed by a git catalog item and cannot be edited on main.', 'error');
+            return;
+        }
+        if (!r.ok) { showNotification('Could not load agent for editing.', 'error'); return; }
+        const item = await r.json();
+        _showCatalogEditModal(item);
+    } catch (err) {
+        console.error('openCatalogEditForAgent failed:', err);
+        showNotification('Could not open editor.', 'error');
+    }
+}
+
+function _showCatalogEditModal(item) {
+    _editingCatalogItem = item;
+    const modal = document.getElementById('catalogEditModal');
+    if (!modal) { showNotification('Editor UI is unavailable.', 'error'); return; }
+    document.getElementById('catalogEditName').value = item.name || '';
+    document.getElementById('catalogEditDescription').value = item.description || '';
+    document.getElementById('catalogEditContent').value = item.content || '';
+    const catEl = document.getElementById('catalogEditCategory');
+    if (catEl) catEl.value = item.category || '';
+    const authEl = document.getElementById('catalogEditAuthors');
+    if (authEl) authEl.value = _contributorsToText(item.contributors);
+    const meta = document.getElementById('catalogEditMeta');
+    if (meta) meta.textContent = `${item.kind || 'catalog'} · main branch${item.git_path ? ' · ' + item.git_path : ''}`;
+    modal.style.display = 'flex';
+}
+
+/** Convert a contributors array (strings or {name}) into a comma-separated string. */
+function _contributorsToText(contributors) {
+    if (!Array.isArray(contributors)) return '';
+    return contributors
+        .map(c => (typeof c === 'string' ? c : (c && (c.name || c.email) || '')))
+        .filter(Boolean)
+        .join(', ');
+}
+
+function closeCatalogEditModal() {
+    const modal = document.getElementById('catalogEditModal');
+    if (modal) modal.style.display = 'none';
+    _editingCatalogItem = null;
+}
+
+/** Save admin edits: PUT /catalog/{id}, which commits content to the main branch. */
+async function submitCatalogEdit(evt) {
+    if (evt && evt.preventDefault) evt.preventDefault();
+    if (!_editingCatalogItem) return;
+    const itemId = _editingCatalogItem.id;
+    const name = document.getElementById('catalogEditName').value.trim();
+    const description = document.getElementById('catalogEditDescription').value.trim();
+    const content = document.getElementById('catalogEditContent').value;
+    const category = (document.getElementById('catalogEditCategory') || {}).value || '';
+    const authorsRaw = (document.getElementById('catalogEditAuthors') || {}).value || '';
+    const contributors = authorsRaw.split(',').map(s => s.trim()).filter(Boolean);
+    const saveBtn = document.getElementById('catalogEditSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ name, description, content, category: category.trim(), contributors }),
+        });
+        if (!r.ok) {
+            let msg = 'Save failed.';
+            try { const b = await r.json(); if (b.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail); } catch (_) {}
+            showNotification(msg, 'error');
+            return;
+        }
+        const updated = await r.json();
+        closeCatalogEditModal();
+        showNotification('Saved and committed to main branch.', 'success');
+        // Refresh the detail view
+        if (updated && updated.id) showCatalogDetail(updated.id);
+    } catch (err) {
+        console.error('submitCatalogEdit failed:', err);
+        showNotification('Save failed: ' + err.message, 'error');
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save to main'; }
+    }
+}
+
+/**
+ * AI-generate a fresh description by analyzing the item's files.
+ * When the edit modal is open, fills the description field (save=false).
+ * Otherwise (called from the detail page) generates + saves, then reloads (save=true).
+ */
+let _aiGenTargetItem = null;
+let _aiGenInProgress = false;
+
+/** Toggle the busy state for all AI Gen buttons (disable + show progress label). */
+function _setAiGenBusy(busy) {
+    _aiGenInProgress = busy;
+    ['catalogEditAiBtn', 'detailAiGenBtn'].forEach(id => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.disabled = busy;
+        if (busy) {
+            if (b.dataset._label === undefined) b.dataset._label = b.textContent;
+            b.textContent = '🤖 Generating…';
+        } else if (b.dataset._label !== undefined) {
+            b.textContent = b.dataset._label;
+            delete b.dataset._label;
+        }
+    });
+}
+
+async function aiGenerateDescription(save, reloadFn) {
+    const item = _editingCatalogItem || _aiGenTargetItem;
+    if (!item) { showNotification('No item selected.', 'error'); return; }
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    // Guard against concurrent/double clicks (used when called directly from the modal button).
+    const _ownBusy = !_aiGenInProgress;
+    if (_ownBusy) _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(item.id)}/generate-description?save=${save ? 'true' : 'false'}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        });
+        if (!r.ok) {
+            let msg = 'AI generation failed.';
+            try { const b = await r.json(); if (b.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail); } catch (_) {}
+            showNotification(msg, 'error');
+            return;
+        }
+        const result = await r.json();
+        const desc = (result && result.description) || '';
+        if (!desc) { showNotification('AI returned no description.', 'error'); return; }
+        if (!save) {
+            const descEl = document.getElementById('catalogEditDescription');
+            if (descEl) descEl.value = desc;
+            showNotification('AI description generated — review and Save.', 'success');
+        } else {
+            showNotification('AI description generated and saved.', 'success');
+            if (typeof reloadFn === 'function') reloadFn();
+            else showCatalogDetail(item.id);
+        }
+    } catch (err) {
+        console.error('aiGenerateDescription failed:', err);
+        showNotification('AI generation failed: ' + err.message, 'error');
+    } finally {
+        if (_ownBusy) _setAiGenBusy(false);
+    }
+}
+
+/** Trigger AI generation directly from the detail page (fetches item first). */
+async function aiGenerateFromDetail(itemId) {
+    if (_aiGenInProgress) return;
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { showNotification('Could not load item.', 'error'); return; }
+        _aiGenTargetItem = await r.json();
+        await aiGenerateDescription(true);
+    } finally {
+        _aiGenTargetItem = null;
+        _setAiGenBusy(false);
+    }
+}
+
+/** Trigger AI generation for an agent (resolves its catalog item first). */
+async function aiGenerateFromAgent(agentId) {
+    if (_aiGenInProgress) return;
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/agent/${encodeURIComponent(agentId)}`, { headers });
+        if (r.status === 404) {
+            showNotification('This agent is not backed by a git catalog item.', 'error');
+            return;
+        }
+        if (!r.ok) { showNotification('Could not load agent.', 'error'); return; }
+        const item = await r.json();
+        _aiGenTargetItem = item;
+        // Save + reload the agent detail (not the catalog detail).
+        await aiGenerateDescription(true, () => showAgentDetail(agentId));
+    } finally {
+        _aiGenTargetItem = null;
+        _setAiGenBusy(false);
     }
 }
 
@@ -1833,6 +2084,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const _savedUserId = localStorage.getItem("user_id") || sessionStorage.getItem("user_id");
     if (_savedToken && _savedUserId) {
         let _savedUsername = "";
+        let _savedIsAdmin = false;
         let _tokenExpired = false;
         // Priority 1: flat auth_username key (most reliable)
         _savedUsername = localStorage.getItem("auth_username") || sessionStorage.getItem("auth_username") || "";
@@ -1841,6 +2093,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 localStorage.getItem("auth_user") || sessionStorage.getItem("auth_user") || "null"
             );
             if (!_savedUsername && _authUser && _authUser.username) _savedUsername = _authUser.username;
+            if (_authUser && _authUser.isAdmin) _savedIsAdmin = true;
             if (_authUser && _authUser.expiresAt && Date.now() > _authUser.expiresAt) _tokenExpired = true;
         } catch (_) {}
         // Priority 3: JWT payload decode (base64url with proper padding)
@@ -1854,7 +2107,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (!_tokenExpired) {
             state.isAuthenticated = true;
-            state.currentUser = { id: _savedUserId, username: _savedUsername };
+            state.currentUser = { id: _savedUserId, username: _savedUsername, isAdmin: _savedIsAdmin };
             // Background token validation — silently clears auth if token rejected
             fetch(`${API_BASE_URL}/auth/me`, {
                 headers: { 'Authorization': `Bearer ${_savedToken}` }
@@ -1869,14 +2122,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     updateAuthUI();
                 } else {
                     r.json().then(user => {
-                        if (user && user.username && state.currentUser) {
-                            state.currentUser.username = user.username;
+                        if (user && state.currentUser) {
+                            if (user.username) state.currentUser.username = user.username;
+                            state.currentUser.isAdmin = !!user.is_maintainer;
                             // Persist username in both flat key and auth_user blob
-                            localStorage.setItem('auth_username', user.username);
+                            if (user.username) localStorage.setItem('auth_username', user.username);
                             try {
                                 const _au = JSON.parse(localStorage.getItem('auth_user') || 'null');
-                                if (_au) { _au.username = user.username; localStorage.setItem('auth_user', JSON.stringify(_au)); }
+                                if (_au) { if (user.username) _au.username = user.username; _au.isAdmin = !!user.is_maintainer; localStorage.setItem('auth_user', JSON.stringify(_au)); }
                             } catch (_) {}
+                            updateAuthUI();
                             // If user is on publish page and contributor field is blank, fill it now
                             if (state.currentPage === 'publishPage') {
                                 const _list = document.getElementById('contributorsList');

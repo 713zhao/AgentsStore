@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     git_catalog_repo_path: str = "./backend/data/ai4dev"
     git_catalog_main_branch: str = "main"
     git_catalog_root: str = ".github"
-    git_catalog_branch_prefix: str = "psersonal"
+    git_catalog_branch_prefix: str = "personal"
     git_catalog_sync_interval_hours: int = 24
     
     # Redis

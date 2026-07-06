@@ -59,6 +59,7 @@ class GitCatalogService:
                 rel_path = self._to_git_path(entry_path)
                 seen_paths.add(rel_path)
                 commit_info = await asyncio.to_thread(self._last_commit_info, rel_path)
+                commit_info["authors"] = await asyncio.to_thread(self._all_authors, rel_path)
                 await self._upsert_catalog_item(definition.kind, entry_path, rel_path, commit_info)
                 if definition.kind == "agents":
                     await self._upsert_agent_from_git(entry_path, rel_path, commit_info)
@@ -117,16 +118,38 @@ class GitCatalogService:
         except (json.JSONDecodeError, ValueError, TypeError):
             tags = []
 
+        contributors = []
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            contributors = meta.get("contributors") or []
+        except (json.JSONDecodeError, ValueError, TypeError):
+            meta = {}
+            contributors = []
+
+        category = meta.get("category") if isinstance(meta, dict) else None
+        if not category and item.kind == "agents":
+            try:
+                agent_result = await self.db.execute(
+                    select(Agent).where(Agent.source_git_path == item.git_path)
+                )
+                linked_agent = agent_result.scalar_one_or_none()
+                if linked_agent and linked_agent.category:
+                    category = linked_agent.category
+            except Exception:  # noqa: BLE001 - category is best-effort
+                category = category
+
         return {
             "id": str(item.id),
             "kind": item.kind,
             "name": item.name,
             "slug": item.slug,
             "description": item.description or "",
+            "category": category or "",
             "tags": tags if isinstance(tags, list) else [],
             "git_path": item.git_path,
             "author_name": item.author_name,
             "author_email": item.author_email,
+            "contributors": contributors if isinstance(contributors, list) else [],
             "like_count": item.like_count or 0,
             "comment_count": item.comment_count or 0,
             "content": content,
@@ -157,6 +180,132 @@ class GitCatalogService:
             email,
         )
         return {"branch": branch_name, "paths": saved_paths}
+
+    async def edit_item_on_main(
+        self,
+        item: CatalogItem,
+        name: Optional[str],
+        description: Optional[str],
+        content: Optional[str],
+        author_name: str,
+        author_email: Optional[str],
+        category: Optional[str] = None,
+        contributors: Optional[List[str]] = None,
+    ) -> dict:
+        """Admin edit: update DB fields and (optionally) commit new file content to main."""
+        if name and name.strip():
+            item.name = name.strip()
+            item.slug = self._slug(item.name)
+        if description is not None:
+            item.description = description.strip() or None
+
+        # Persist category and contributors inside metadata_json.
+        clean_contributors = None
+        if contributors is not None:
+            clean_contributors = [c.strip() for c in contributors if c and c.strip()]
+        if category is not None or clean_contributors is not None:
+            try:
+                meta = json.loads(item.metadata_json) if item.metadata_json else {}
+                if not isinstance(meta, dict):
+                    meta = {}
+            except (json.JSONDecodeError, ValueError, TypeError):
+                meta = {}
+            if category is not None:
+                meta["category"] = category.strip() or None
+            if clean_contributors is not None:
+                meta["contributors"] = [{"name": n} for n in clean_contributors]
+            item.metadata_json = json.dumps(meta)
+
+        if content is not None:
+            await asyncio.to_thread(
+                self._write_item_content_to_main,
+                item.kind,
+                item.git_path,
+                content,
+                author_name,
+                author_email,
+            )
+            item.branch = self.main_branch
+
+        # Keep the linked agent row in sync for agent cards.
+        if item.kind == "agents":
+            result = await self.db.execute(select(Agent).where(Agent.source_git_path == item.git_path))
+            agent = result.scalar_one_or_none()
+            if agent:
+                if name and name.strip():
+                    agent.name = name.strip()
+                if description is not None:
+                    agent.description = description.strip() or agent.description
+                if content is not None:
+                    agent.manual = content
+                if category is not None:
+                    agent.category = category.strip() or None
+                if clean_contributors is not None:
+                    agent.contributors = json.dumps(clean_contributors) if clean_contributors else None
+
+        await self.db.commit()
+        return await self.get_item_detail(item.id)
+
+    async def generate_description(
+        self,
+        item: CatalogItem,
+        save: bool = False,
+    ) -> dict:
+        """Analyze the item's files with the LLM and produce a fresh description + tags."""
+        try:
+            path = await asyncio.to_thread(self.resolve_catalog_path, item.git_path)
+        except (RuntimeError, FileNotFoundError) as exc:
+            raise RuntimeError(f"Could not read item files: {exc}") from exc
+
+        content = await asyncio.to_thread(self._read_item_full_text, path)
+        result = await LLMService().analyze_catalog_item(item.kind, item.name, item.git_path, content)
+        description = (result.get("description") or "").strip()
+        tags = result.get("tags") or []
+
+        if save and description:
+            item.description = description
+            if isinstance(tags, list) and tags:
+                item.tags = json.dumps(tags)
+            if item.kind == "agents":
+                agent_result = await self.db.execute(
+                    select(Agent).where(Agent.source_git_path == item.git_path)
+                )
+                agent = agent_result.scalar_one_or_none()
+                if agent:
+                    agent.description = description
+            await self.db.commit()
+
+        return {"description": description, "tags": tags if isinstance(tags, list) else [], "saved": bool(save and description)}
+
+    def _write_item_content_to_main(
+        self,
+        kind: str,
+        git_path: str,
+        content: str,
+        author_name: str,
+        author_email: Optional[str],
+    ) -> None:
+        self._ensure_main_checkout()
+        self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
+        self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
+
+        target = (self.repo_path / git_path).resolve()
+        if not str(target).startswith(str(self.repo_path)):
+            raise RuntimeError("Refusing to write outside the catalog repository")
+
+        # Directory-mode catalog items store their preview/content in README.md.
+        if target.is_dir():
+            target = target / "README.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+        rel = self._to_git_path(target)
+        self._run_git(["add", rel], cwd=self.repo_path)
+        status_output = self._run_git(["status", "--porcelain", "--", rel], cwd=self.repo_path, capture=True)
+        if status_output.strip():
+            self._run_git(["commit", "-m", f"Update {kind} catalog item: {rel}"], cwd=self.repo_path)
+            self._run_git(["push", "origin", self.main_branch], cwd=self.repo_path)
 
     def resolve_catalog_path(self, git_path: str) -> Path:
         """Return the checked-out filesystem path for a catalog git path."""
@@ -215,7 +364,12 @@ class GitCatalogService:
         item.author_email = commit_info.get("author_email")
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
-        item.metadata_json = json.dumps({"source": "git", "mode": "directory" if entry_path.is_dir() else "file"})
+        contributors = commit_info.get("authors") or []
+        item.metadata_json = json.dumps({
+            "source": "git",
+            "mode": "directory" if entry_path.is_dir() else "file",
+            "contributors": contributors,
+        })
         if not item.description or not self._has_tags(item.tags):
             analysis = await self._analyze_catalog_item(kind, item.name, git_path, entry_path)
             if not item.description:
@@ -273,7 +427,10 @@ class GitCatalogService:
         agent.manual = content
         agent.author_id = author.id
         agent.repository_url = self.repo_url
-        agent.contributors = json.dumps([commit_info.get("author_name")]) if commit_info.get("author_name") else None
+        contributor_names = [a.get("name") for a in (commit_info.get("authors") or []) if a.get("name")]
+        if not contributor_names and commit_info.get("author_name"):
+            contributor_names = [commit_info.get("author_name")]
+        agent.contributors = json.dumps(contributor_names) if contributor_names else None
         agent.attached_files = json.dumps(attached_files)
         agent.source_kind = "agents"
         agent.source_git_path = git_path
@@ -385,6 +542,33 @@ class GitCatalogService:
             "committed_at": self._parse_datetime(committed_at),
         }
 
+    def _all_authors(self, git_path: str) -> List[dict]:
+        """Return every distinct author across the full commit history of a path.
+
+        Walks all commits that touched ``git_path`` (a file or directory) and
+        collects unique authors, preserving order from most-recent to oldest.
+        """
+        output = self._run_git(
+            ["log", "--format=%an%x1f%ae", "--", git_path],
+            cwd=self.repo_path,
+            capture=True,
+        )
+        seen: dict[str, dict] = {}
+        order: List[str] = []
+        for line in output.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            name, _, email = line.partition("\x1f")
+            name = name.strip()
+            email = email.strip()
+            key = (email or name).lower()
+            if not key or key in seen:
+                continue
+            seen[key] = {"name": name or None, "email": email or None}
+            order.append(key)
+        return [seen[k] for k in order]
+
     def _run_git(self, args: List[str], cwd: Path, capture: bool = False) -> str:
         env = os.environ.copy()
         env.setdefault("GIT_TERMINAL_PROMPT", "0")
@@ -434,6 +618,53 @@ class GitCatalogService:
         if files:
             chunks.append("Files:\n" + "\n".join(f"- {name}" for name in files[:80]))
         return "\n\n".join(chunks) or f"Catalog item folder: {path.name}"
+
+    def _read_item_full_text(self, path: Path) -> str:
+        """Read the full text of an item for AI analysis.
+
+        For single-file items returns the file. For directory items concatenates the
+        README/SKILL doc plus the contents of the contained text/script files (bounded).
+        """
+        MAX_TOTAL = 16000
+        TEXT_SUFFIXES = {
+            ".md", ".txt", ".py", ".sh", ".bat", ".ps1", ".js", ".ts", ".json",
+            ".yaml", ".yml", ".toml", ".cfg", ".ini", ".rst", "",
+        }
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")[:MAX_TOTAL]
+
+        ordered: List[Path] = []
+        for readme_name in ("README.md", "SKILL.md", "README.txt"):
+            candidate = path / readme_name
+            if candidate.exists() and candidate.is_file():
+                ordered.append(candidate)
+        for child in sorted(path.rglob("*")):
+            if (
+                child.is_file()
+                and child not in ordered
+                and not child.name.startswith(".")
+                and child.suffix.lower() in TEXT_SUFFIXES
+            ):
+                ordered.append(child)
+
+        parts: List[str] = []
+        total = 0
+        for f in ordered:
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = f.relative_to(path).as_posix()
+            block = f"### File: {rel}\n{text}\n"
+            if total + len(block) > MAX_TOTAL:
+                block = block[: max(0, MAX_TOTAL - total)]
+            if not block:
+                break
+            parts.append(block)
+            total += len(block)
+            if total >= MAX_TOTAL:
+                break
+        return "\n".join(parts) or f"# {path.name}\n"
 
     async def _analyze_catalog_item(self, kind: str, name: str, git_path: str, entry_path: Path) -> dict:
         content = await asyncio.to_thread(self._read_catalog_summary, entry_path)

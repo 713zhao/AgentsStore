@@ -83,7 +83,7 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
     logger.info("User registered", user_id=str(user.id), email=user.email)
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
-    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username, is_maintainer=bool(user.is_maintainer))
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -153,7 +153,7 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
     logger.info("User logged in", user_id=str(user.id))
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
-    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username, is_maintainer=bool(user.is_maintainer))
 
 
 @router.get("/me", response_model=UserPublicResponse)
