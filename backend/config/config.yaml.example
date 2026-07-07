@@ -1,0 +1,15 @@
+# Copy this file to backend/config/config.yaml and update values for your environment.
+
+vio:
+  # VIO gateway URL
+  base_url: https://vio.automotive-wan.com:446
+
+  # Required request headers for VIO
+  headers:
+    useLegacyCompletionsEndpoint: 'false'
+    X-Tenant-ID: default_tenant
+
+  # Model configuration
+  embedding_model: amazon.titan-embed-text-v2:0
+  primary_model: VIO:Claude 4.5 Sonnet
+  fallback_model: VIO:Claude 4.6 Sonnet
