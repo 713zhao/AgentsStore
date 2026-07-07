@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # SQLite — used when storage_backend = "sqlite"
     sqlite_path: str = "./backend/data/agents.db"
 
+    # Agent Files Storage - local development
+    agent_files_dir: str = "./backend/data/agent_files"
+
     # Git-backed catalog storage
     git_catalog_repo_url: str = "https://github-ix.int.automotive-wan.com/uidc1098/ai4dev.git"
     git_catalog_repo_path: str = "./backend/data/ai4dev"

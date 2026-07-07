@@ -9,10 +9,8 @@ from fastapi import UploadFile
 
 from .file_validator import FileValidationService
 from .llm_service import LLMService
+from ..config import settings
 from ..logging_config import logger
-
-# Directory where agent files are stored on disk
-AGENT_FILES_DIR = os.environ.get("AGENT_FILES_DIR", "/tmp/agent_files")
 
 
 class FileProcessorService:
@@ -80,8 +78,9 @@ class FileProcessorService:
         }
 
     async def _ensure_upload_dir(self) -> str:
-        os.makedirs(AGENT_FILES_DIR, exist_ok=True)
-        return AGENT_FILES_DIR
+        upload_dir = settings.agent_files_dir
+        os.makedirs(upload_dir, exist_ok=True)
+        return upload_dir
 
     async def _save_file(self, base_dir: str, batch_id: str, filename: str, content: bytes) -> str:
         dir_path = os.path.join(base_dir, batch_id)
