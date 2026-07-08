@@ -10,8 +10,8 @@ from fastapi import APIRouter
 router = APIRouter()
 
 # ── Update these two values when a new VSIX is published ──────────────────────
-VERSION = "0.7.5"
-DOWNLOAD_URL = "/downloads/aap-0.7.5.vsix"
+VERSION = "0.7.6"
+DOWNLOAD_URL = "/downloads/aap-0.7.6.vsix"
 # ──────────────────────────────────────────────────────────────────────────────
 
 
