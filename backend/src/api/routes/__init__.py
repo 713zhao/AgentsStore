@@ -77,3 +77,10 @@ def include_routes():
         api_router.include_router(users_routes, prefix="/users", tags=["Users"])
     except ImportError:
         pass
+
+    try:
+        from .extension import router as extension_routes
+        api_router.include_router(extension_routes, tags=["Extension"])
+        print("[Routes] ✓ Extension version route registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import extension routes: {e}")
