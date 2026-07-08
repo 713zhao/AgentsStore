@@ -388,24 +388,58 @@
 
 <!-- AAP Extension Install Instructions Modal -->
 <div id="aapInstallModal" class="modal" style="display:none">
-    <div class="modal-content" style="max-width:560px">
+    <div class="modal-content" style="max-width:580px">
         <button class="close" onclick="closeAapInstallModal()">&times;</button>
         <h2 style="margin-top:0">📦 Install AAP Extension</h2>
         <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
-            AAP (Aumo Assist Panel) is a <strong>VS Code extension</strong>.
-            Do <strong>not</strong> double-click the <code>.vsix</code> file — that opens Visual Studio's installer and will fail.
+            AAP (Aumo Assist Panel) is a <strong>VS Code Insiders extension</strong> (<code>.vsix</code>).
+            Follow the steps below to install it correctly inside VS Code.
         </p>
-        <p style="font-weight:600;margin-bottom:6px">Install via terminal:</p>
-        <div style="background:#1a1a2e;border:1px solid #444;border-radius:6px;padding:10px 14px 10px 14px;font-family:monospace;font-size:0.85rem;position:relative;display:flex;align-items:center;gap:8px">
-            <span id="aapInstallCmd" style="color:#a8d8a8;flex:1;word-break:break-all">code-insiders --install-extension aap-latest.vsix --force</span>
-            <button onclick="copyAapCmd()" title="Copy to clipboard" style="flex-shrink:0;background:#2d5a27;border:1px solid #4a8a42;border-radius:4px;color:#c8f0c8;cursor:pointer;padding:3px 10px;font-size:0.75rem;white-space:nowrap">Copy</button>
+
+        <div style="display:flex;flex-direction:column;gap:14px;margin-top:12px;font-size:0.9rem">
+
+            <!-- Step 1 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">1</div>
+                <div>
+                    <strong>Download the extension file</strong><br>
+                    <span style="color:var(--text-muted)">Click the button below — save the <code>aap-latest.vsix</code> file anywhere on your PC.</span>
+                </div>
+            </div>
+
+            <!-- Step 2 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">2</div>
+                <div>
+                    <strong>Open VS Code Insiders</strong><br>
+                    <span style="color:var(--text-muted)">Open the <strong>Command Palette</strong> with <kbd>Ctrl+Shift+P</kbd> (or <kbd>F1</kbd>).</span>
+                </div>
+            </div>
+
+            <!-- Step 3 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">3</div>
+                <div>
+                    <strong>Run "Install from VSIX…"</strong><br>
+                    <span style="color:var(--text-muted)">Type <kbd>Extensions: Install from VSIX</kbd> and press <kbd>Enter</kbd>. Browse to the downloaded file and select it.</span>
+                </div>
+            </div>
+
+            <!-- Step 4 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">4</div>
+                <div>
+                    <strong>Reload VS Code</strong><br>
+                    <span style="color:var(--text-muted)">When prompted, click <strong>Reload Now</strong> — or open the Command Palette and run <kbd>Developer: Reload Window</kbd>.</span>
+                </div>
+            </div>
+
         </div>
-        <ol style="margin:14px 0 0 0;padding-left:20px;font-size:0.88rem;line-height:1.8">
-            <li>Click <strong>Download</strong> below to save the <code>.vsix</code> file</li>
-            <li>Open a terminal in the folder where you saved it</li>
-            <li>Run the command above (use <code>code</code> instead of <code>code-insiders</code> for stable VS Code)</li>
-            <li>In VS Code, run <kbd>Developer: Reload Window</kbd></li>
-        </ol>
+
+        <p style="margin-top:16px;font-size:0.8rem;color:var(--text-muted)">
+            ⚠️ Do <strong>not</strong> double-click the <code>.vsix</code> file in Windows Explorer — that opens Visual Studio's installer and will fail.
+        </p>
+
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
             <button class="btn btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
             <a href="/downloads/aap-latest.vsix" class="btn btn-primary" download onclick="closeAapInstallModal()">⬇ Download .vsix</a>
@@ -460,14 +494,6 @@ document.getElementById('downloadExtensionLink').addEventListener('click', funct
 });
 function closeAapInstallModal() {
     document.getElementById('aapInstallModal').style.display = 'none';
-}
-function copyAapCmd() {
-    const cmd = document.getElementById('aapInstallCmd').textContent;
-    navigator.clipboard.writeText(cmd).then(function() {
-        const btn = event.target;
-        btn.textContent = '✓';
-        setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
-    });
 }
 document.getElementById('aapInstallModal').addEventListener('click', function(e) {
     if (e.target === this) closeAapInstallModal();
