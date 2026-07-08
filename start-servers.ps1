@@ -7,8 +7,14 @@ param(
     [switch]$KillExisting = $true
 )
 
+# Always resolve paths relative to this script's own location, so it works
+# no matter where the repo is actually cloned (previously hardcoded to
+# C:\Projects\AgentsStore, which silently broke/served stale content on any
+# machine where the repo lives somewhere else).
+$RepoRoot = $PSScriptRoot
+
 function Resolve-Python {
-    $venvPython = "C:\Projects\AgentsStore\.venv\Scripts\python.exe"
+    $venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
     if (Test-Path $venvPython) {
         try {
             & $venvPython --version *> $null
@@ -41,14 +47,14 @@ if ($KillExisting) {
 Write-Host "Starting Backend (FastAPI on port 8001)..." -ForegroundColor Cyan
 $backendProcess = Start-Process -FilePath $pythonExe `
     -ArgumentList @("-m", "uvicorn", "backend.src.main:app", "--host", "0.0.0.0", "--port", "8001", "--log-level", "warning") `
-    -WorkingDirectory "C:\Projects\AgentsStore" `
+    -WorkingDirectory $RepoRoot `
     -WindowStyle Hidden -PassThru
 
 # Start Frontend (HTTP Server on port 3000)
 Write-Host "Starting Frontend (HTTP Server on port 3000)..." -ForegroundColor Cyan
 $frontendProcess = Start-Process -FilePath $pythonExe `
     -ArgumentList @("serve.py", "3000") `
-    -WorkingDirectory "C:\Projects\AgentsStore\frontend" `
+    -WorkingDirectory (Join-Path $RepoRoot "frontend") `
     -WindowStyle Hidden -PassThru
 
 # Wait for servers to start
