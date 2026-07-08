@@ -7,6 +7,12 @@ param(
     [switch]$KillExisting = $true
 )
 
+# Always resolve paths relative to this script's own location, so it works
+# no matter where the repo is actually cloned (previously hardcoded to
+# C:\Projects\AgentsStore, which silently broke/served stale content on any
+# machine where the repo lives somewhere else).
+$RepoRoot = $PSScriptRoot
+
 Write-Host "🚀 Starting AgentsStore Development Servers" -ForegroundColor Cyan
 Write-Host "==========================================" -ForegroundColor Cyan
 Write-Host ""
@@ -23,16 +29,22 @@ if ($KillExisting) {
 # Start Backend (FastAPI on port 8001)
 Write-Host "📡 Starting Backend (FastAPI on port 8001)..." -ForegroundColor Cyan
 $backendJob = Start-Job -ScriptBlock {
-    cd c:\Projects\AgentsStore
-    & .\.venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
-} -Name "AgentStore-Backend"
+    param($RepoRoot)
+    Set-Location $RepoRoot
+    $venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    $py = if (Test-Path $venvPython) { $venvPython } else { "python" }
+    & $py -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001
+} -ArgumentList $RepoRoot -Name "AgentStore-Backend"
 
 # Start Frontend (HTTP Server on port 3000)
 Write-Host "🌐 Starting Frontend (HTTP Server on port 3000)..." -ForegroundColor Cyan
 $frontendJob = Start-Job -ScriptBlock {
-    cd c:\Projects\AgentsStore\frontend
-    & C:\Projects\AgentsStore\.venv\Scripts\python serve.py 3000
-} -Name "AgentStore-Frontend"
+    param($RepoRoot)
+    Set-Location (Join-Path $RepoRoot "frontend")
+    $venvPython = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    $py = if (Test-Path $venvPython) { $venvPython } else { "python" }
+    & $py serve.py 3000
+} -ArgumentList $RepoRoot -Name "AgentStore-Frontend"
 
 # Wait for servers to start
 Start-Sleep -Seconds 2

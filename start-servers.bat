@@ -6,6 +6,13 @@ REM ============================================================================
 
 setlocal enabledelayedexpansion
 
+REM Always resolve paths relative to this script's own location (%~dp0), so
+REM it works no matter where the repo is actually cloned (previously
+REM hardcoded to C:\Projects\AgentsStore, which silently broke/served stale
+REM content on any machine where the repo lives somewhere else).
+set REPO_ROOT=%~dp0
+if "%REPO_ROOT:~-1%"=="\" set REPO_ROOT=%REPO_ROOT:~0,-1%
+
 echo.
 echo === AgentsStore Development Servers ===
 echo.
@@ -18,12 +25,12 @@ timeout /t 1 /nobreak >nul
 REM Start Backend (FastAPI on port 8001)
 echo.
 echo Starting Backend (FastAPI on port 8001)...
-start "AgentsStore Backend" cmd /c "cd c:\Projects\AgentsStore && .venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001"
+start "AgentsStore Backend" cmd /c "cd /d "%REPO_ROOT%" && "%REPO_ROOT%\.venv\Scripts\python" -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001"
 timeout /t 2 /nobreak >nul
 
 REM Start Frontend (HTTP Server on port 3000)
 echo Starting Frontend (HTTP Server on port 3000)...
-start "AgentsStore Frontend" cmd /c "cd c:\Projects\AgentsStore\frontend && C:\Projects\AgentsStore\.venv\Scripts\python serve.py 3000"
+start "AgentsStore Frontend" cmd /c "cd /d "%REPO_ROOT%\frontend" && "%REPO_ROOT%\.venv\Scripts\python" serve.py 3000"
 timeout /t 2 /nobreak >nul
 
 echo.
