@@ -42,8 +42,8 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
             <span>My Agents</span>
         </a>
-        <a href="/downloads/aap-latest.vsix" class="sidebar-link" id="downloadExtensionLink" download
-           title="Download the AAP (Aumo Assist Panel) VS Code extension — install/sync agents from this store directly inside VS Code.">
+        <a href="#" class="sidebar-link" id="downloadExtensionLink"
+           title="Install the AAP VS Code extension to manage agents from this store.">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>Download Extension</span>
         </a>
@@ -386,6 +386,33 @@
 <!-- Install Modal Container -->
 <div id="installModalContainer"></div>
 
+<!-- AAP Extension Install Instructions Modal -->
+<div id="aapInstallModal" class="modal" style="display:none">
+    <div class="modal-content" style="max-width:560px">
+        <button class="close" onclick="closeAapInstallModal()">&times;</button>
+        <h2 style="margin-top:0">📦 Install AAP Extension</h2>
+        <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
+            AAP (Aumo Assist Panel) is a <strong>VS Code extension</strong>.
+            Do <strong>not</strong> double-click the <code>.vsix</code> file — that opens Visual Studio's installer and will fail.
+        </p>
+        <p style="font-weight:600;margin-bottom:6px">Install via terminal:</p>
+        <div style="background:var(--bg-secondary,#1e1e1e);border:1px solid var(--border-color,#333);border-radius:6px;padding:10px 14px;font-family:monospace;font-size:0.85rem;position:relative">
+            <span id="aapInstallCmd">code-insiders --install-extension aap-latest.vsix --force</span>
+            <button onclick="copyAapCmd()" title="Copy" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:1px solid var(--border-color,#555);border-radius:4px;color:inherit;cursor:pointer;padding:2px 8px;font-size:0.75rem">Copy</button>
+        </div>
+        <ol style="margin:14px 0 0 0;padding-left:20px;font-size:0.88rem;line-height:1.8">
+            <li>Click <strong>Download</strong> below to save the <code>.vsix</code> file</li>
+            <li>Open a terminal in the folder where you saved it</li>
+            <li>Run the command above (use <code>code</code> instead of <code>code-insiders</code> for stable VS Code)</li>
+            <li>In VS Code, run <kbd>Developer: Reload Window</kbd></li>
+        </ol>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+            <button class="btn btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
+            <a href="/downloads/aap-latest.vsix" class="btn btn-primary" download onclick="closeAapInstallModal()">⬇ Download .vsix</a>
+        </div>
+    </div>
+</div>
+
 <!-- Admin: Edit Catalog Item (commits to main branch) -->
 <div id="catalogEditModal" class="modal" style="display:none">
     <div class="modal-content">
@@ -425,6 +452,27 @@
     </div>
 </div>
 
+<script>
+// AAP Extension install modal
+document.getElementById('downloadExtensionLink').addEventListener('click', function(e) {
+    e.preventDefault();
+    document.getElementById('aapInstallModal').style.display = 'flex';
+});
+function closeAapInstallModal() {
+    document.getElementById('aapInstallModal').style.display = 'none';
+}
+function copyAapCmd() {
+    const cmd = document.getElementById('aapInstallCmd').textContent;
+    navigator.clipboard.writeText(cmd).then(function() {
+        const btn = event.target;
+        btn.textContent = '✓';
+        setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
+    });
+}
+document.getElementById('aapInstallModal').addEventListener('click', function(e) {
+    if (e.target === this) closeAapInstallModal();
+});
+</script>
 <script src="/js/auth.js"></script>
 <script src="/js/agent-cards.js"></script>
 <script src="/js/search.js"></script>
