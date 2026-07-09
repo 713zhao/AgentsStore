@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>UX Agents Store - Discover &amp; Manage VS Code Agents</title>
+    <title>UX AI Store - Discover &amp; Manage VS Code Agents</title>
     <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -15,16 +15,37 @@
 <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
         <span>🤖</span>
-        <span class="brand-text">UX Agents Store</span>
+        <span class="brand-text">UX AI Store</span>
     </div>
     <nav class="sidebar-nav">
         <a href="#" class="sidebar-link active" data-page="discoverPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-            <span>Discover</span>
+            <span>Agents</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="skillsPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            <span>Skills</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="scriptsPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Scripts</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="mcpServersPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="8" x="4" y="4" rx="2"/><rect width="16" height="8" x="4" y="12" rx="2"/><path d="M8 8h.01M8 16h.01"/></svg>
+            <span>MCP-servers</span>
+        </a>
+        <a href="#" class="sidebar-link" data-page="hooksPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7v6a3 3 0 0 0 6 0V5a3 3 0 0 0-6 0v1"/><path d="M7 17a5 5 0 0 0 10 0"/></svg>
+            <span>Hooks</span>
         </a>
         <a href="#" class="sidebar-link" data-page="myAgentsPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
             <span>My Agents</span>
+        </a>
+        <a href="#" class="sidebar-link" id="downloadExtensionLink"
+           title="Install the AAP VS Code extension to manage agents from this store.">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>Download Extension</span>
         </a>
         <a href="#" class="sidebar-link" data-page="publishPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12l7-7 7 7"/></svg>
@@ -50,7 +71,7 @@
         <button class="hamburger" id="hamburger" aria-label="Open menu">
             <span></span><span></span><span></span>
         </button>
-        <span class="topbar-brand">🤖 UX Agents Store</span>
+        <span class="topbar-brand">🤖 UX AI Store</span>
         <a href="#" class="topbar-auth" id="topbarAuthLink">Sign In</a>
     </header>
 
@@ -118,6 +139,30 @@
             </div>
         </section>
 
+        <section id="skillsPage" class="page catalog-page" data-kind="skills" data-title="Skills">
+            <div class="page-header"><h1>Skills</h1><button class="btn btn-primary" onclick="openPublishForKind('skills')">+ Add Skill</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="skills" placeholder="Search skills"></div>
+            <div id="skillsCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="scriptsPage" class="page catalog-page" data-kind="scripts" data-title="Scripts">
+            <div class="page-header"><h1>Scripts</h1><button class="btn btn-primary" onclick="openPublishForKind('scripts')">+ Add Script</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="scripts" placeholder="Search scripts"></div>
+            <div id="scriptsCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="mcpServersPage" class="page catalog-page" data-kind="mcp-servers" data-title="MCP-servers">
+            <div class="page-header"><h1>MCP-servers</h1><button class="btn btn-primary" onclick="openPublishForKind('mcp-servers')">+ Add Server</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="mcp-servers" placeholder="Search MCP servers"></div>
+            <div id="mcpServersCatalogList" class="catalog-list"></div>
+        </section>
+
+        <section id="hooksPage" class="page catalog-page" data-kind="hooks" data-title="Hooks">
+            <div class="page-header"><h1>Hooks</h1><button class="btn btn-primary" onclick="openPublishForKind('hooks')">+ Add Hook</button></div>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="hooks" placeholder="Search hooks"></div>
+            <div id="hooksCatalogList" class="catalog-list"></div>
+        </section>
+
         <!-- My Agents Page -->
         <section id="myAgentsPage" class="page">
             <div class="page-header">
@@ -137,35 +182,66 @@
             </div>
             <div class="form-card">
                 <form id="publishForm" onsubmit="publishAgent(event)">
+                    <div class="form-group">
+                        <label for="publishKind">Item Type *</label>
+                        <select id="publishKind" name="publishKind" required onchange="onPublishKindChange()">
+                            <option value="agents">Agent</option>
+                            <option value="skills">Skill</option>
+                            <option value="scripts">Script</option>
+                            <option value="mcp-servers">MCP-server</option>
+                            <option value="hooks">Hook</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group" id="catalogItemNameGroup" style="display:none">
+                        <label for="catalogItemName">Item Name *</label>
+                        <input type="text" id="catalogItemName" name="catalogItemName" placeholder="Folder or item name in git">
+                    </div>
+
                     <!-- Step 1: Upload files -->
                     <div class="form-group">
-                        <label style="font-weight:600">Agent File <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
-                        <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip">
+                        <label id="primaryFileLabel" style="font-weight:600">Agent File <span style="color:#c0392b">*</span></label>
+                        <small id="primaryFileHelp" style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code></small>
+                        <input type="file" id="agentFile" name="agentFile" accept=".md,.txt,.zip" required>
                     </div>
 
                     <div class="form-group">
-                        <label style="font-weight:600">Skill Folder <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Select a folder containing skill files. All files 1 level under the folder will be included automatically.</small>
-                        <input type="file" id="skillFiles" class="skill-files-input" webkitdirectory directory mozdirectory>
-                        <div id="skillFilesSelected" style="margin-top:8px;font-size:0.9rem;color:var(--text-muted)"></div>
+                        <label style="font-weight:600">Skill Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">One or more <code>.skill.md</code> / <code>.skills.md</code> files referenced in the agent</small>
+                        <div id="skillFilesList">
+                            <div class="file-row">
+                                <input type="file" class="skill-file-input" accept=".md,.txt">
+                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addSkillFileRow()" style="margin-top:4px">+ Add Skill File</button>
                     </div>
 
                     <div class="form-group">
-                        <label style="font-weight:600">Tool Folder <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
-                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Select a folder containing tool files. All files 1 level under the folder will be included automatically.</small>
-                        <input type="file" id="toolFiles" class="tool-files-input" webkitdirectory directory mozdirectory>
-                        <div id="toolFilesSelected" style="margin-top:8px;font-size:0.9rem;color:var(--text-muted)"></div>
+                        <label style="font-weight:600">Tool Files <span style="font-weight:400;color:var(--text-muted);font-size:0.85em">(optional)</span></label>
+                        <small style="color:var(--text-muted);font-size:0.78rem;display:block;margin-bottom:6px">Supporting scripts, e.g. <code>.py</code>, <code>.bat</code>, <code>.sh</code> files used by the agent</small>
+                        <div id="toolFilesList">
+                            <div class="file-row">
+                                <input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
+                                <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-ghost btn-sm" onclick="addToolFileRow()" style="margin-top:4px">+ Add Tool File</button>
                     </div>
 
                     <div style="margin-bottom:1rem">
-                        <button type="button" class="btn btn-primary" id="analyzeBtn" onclick="triggerAnalysis()" style="display:none">
+                        <button type="button" class="btn btn-secondary" id="analyzeBtn" onclick="triggerAnalysis()" style="display:none">
                             <span class="analyze-spinner" id="analyzeBtnSpinner" style="display:none"></span> Analyze with AI
                         </button>
                     </div>
 
                     <!-- Analysis status area -->
                     <div id="analyzeStatus" class="analyze-status" style="display:none"></div>
+
+                    <div id="catalogPublishActions" class="form-actions" style="display:none">
+                        <button type="submit" class="btn btn-primary" id="catalogPublishSubmitBtn">Upload to Git Branch</button>
+                        <button type="button" class="btn btn-ghost" onclick="navigateTo('discoverPage')">Cancel</button>
+                    </div>
 
                     <!-- Step 2: Fields auto-filled by LLM (editable) -->
                     <div id="publishFormFields" style="display:none">
@@ -185,13 +261,11 @@
                             <label for="agentCategory">Category *</label>
                             <select id="agentCategory" name="agentCategory" required>
                                 <option value="">Select a category</option>
-                                <option value="requirements">Requirements</option>
-                                <option value="design">Design</option>
-                                <option value="implementation">Implementation</option>
-                                <option value="module-integration-test">Module / Integration Test</option>
-                                <option value="system-test">System Test</option>
-                                <option value="processes">Processes</option>
-                                <option value="others">Others</option>
+                                <option value="productivity">Productivity</option>
+                                <option value="debugging">Debugging</option>
+                                <option value="testing">Testing</option>
+                                <option value="formatting">Formatting</option>
+                                <option value="documentation">Documentation</option>
                             </select>
                         </div>
                         <div class="form-group">
@@ -213,7 +287,7 @@
                             <label for="agentTerms">I agree to the <a href="#" class="link">Terms of Service</a></label>
                         </div>
                         <div class="form-actions">
-                            <button type="submit" class="btn btn-primary">Publish Agent</button>
+                            <button type="submit" class="btn btn-primary" id="publishSubmitBtn">Publish Agent</button>
                             <button type="button" class="btn btn-ghost" onclick="navigateTo('discoverPage')">Cancel</button>
                         </div>
                     </div>
@@ -286,13 +360,15 @@
                 <label for="editAgentCategory">Category</label>
                 <select id="editAgentCategory" class="form-control">
                     <option value="">— Select category —</option>
-                    <option value="requirements">Requirements</option>
-                    <option value="design">Design</option>
-                    <option value="implementation">Implementation</option>
-                    <option value="module-integration-test">Module / Integration Test</option>
-                    <option value="system-test">System Test</option>
-                    <option value="processes">Processes</option>
-                    <option value="others">Others</option>
+                    <option value="productivity">Productivity</option>
+                    <option value="code-generation">Code Generation</option>
+                    <option value="code-review">Code Review</option>
+                    <option value="testing">Testing</option>
+                    <option value="documentation">Documentation</option>
+                    <option value="devops">DevOps</option>
+                    <option value="data-analysis">Data Analysis</option>
+                    <option value="security">Security</option>
+                    <option value="other">Other</option>
                 </select>
             </div>
             <div class="form-group">
@@ -310,6 +386,119 @@
 <!-- Install Modal Container -->
 <div id="installModalContainer"></div>
 
+<!-- AAP Extension Install Instructions Modal -->
+<div id="aapInstallModal" class="modal" style="display:none">
+    <div class="modal-content" style="max-width:580px">
+        <button class="close" onclick="closeAapInstallModal()">&times;</button>
+        <h2 style="margin-top:0">📦 Install AAP Extension</h2>
+        <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
+            AAP (Aumo Assist Panel) is a <strong>VS Code extension</strong> (<code>.vsix</code>).
+            Follow the steps below to install it correctly inside VS Code.
+        </p>
+
+        <div style="display:flex;flex-direction:column;gap:14px;margin-top:12px;font-size:0.9rem">
+
+            <!-- Step 1 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">1</div>
+                <div>
+                    <strong>Download the extension file</strong><br>
+                    <span style="color:var(--text-muted)">Click the button below — save the <code id="aapVsixFilename">aap.vsix</code> file anywhere on your PC.</span>
+                </div>
+            </div>
+
+            <!-- Step 2 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">2</div>
+                <div>
+                    <strong>Open VS Code</strong><br>
+                    <span style="color:var(--text-muted)">Open the <strong>Command Palette</strong> with <kbd>Ctrl+Shift+P</kbd> (or <kbd>F1</kbd>).</span>
+                </div>
+            </div>
+
+            <!-- Step 3 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">3</div>
+                <div>
+                    <strong>Run "Install from VSIX…"</strong><br>
+                    <span style="color:var(--text-muted)">Type <kbd>Extensions: Install from VSIX</kbd> and press <kbd>Enter</kbd>. Browse to the downloaded file and select it.</span>
+                </div>
+            </div>
+
+            <!-- Step 4 -->
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">4</div>
+                <div>
+                    <strong>Reload VS Code</strong><br>
+                    <span style="color:var(--text-muted)">When prompted, click <strong>Reload Now</strong> — or open the Command Palette and run <kbd>Developer: Reload Window</kbd>.</span>
+                </div>
+            </div>
+
+        </div>
+
+        <p style="margin-top:16px;font-size:0.8rem;color:var(--text-muted)">
+            ⚠️ Do <strong>not</strong> double-click the <code>.vsix</code> file in Windows Explorer — that opens Visual Studio's installer and will fail.
+        </p>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+            <button class="btn btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
+            <a href="/downloads/aap-latest.vsix" id="aapDownloadBtn" class="btn btn-primary" download="aap.vsix" onclick="closeAapInstallModal()">⬇ Download latest</a>
+        </div>
+    </div>
+</div>
+
+<!-- Admin: Edit Catalog Item (commits to main branch) -->
+<div id="catalogEditModal" class="modal" style="display:none">
+    <div class="modal-content">
+        <button class="close" onclick="closeCatalogEditModal()">&times;</button>
+        <h2>Edit (Admin)</h2>
+        <p id="catalogEditMeta" style="color:var(--text-muted);font-size:0.85rem;margin-top:-8px"></p>
+        <form id="catalogEditForm" onsubmit="submitCatalogEdit(event)">
+            <div class="form-group">
+                <label for="catalogEditName">Name</label>
+                <input type="text" id="catalogEditName" class="form-control" required maxlength="255">
+            </div>
+            <div class="form-group">
+                <label for="catalogEditCategory">Category</label>
+                <input type="text" id="catalogEditCategory" class="form-control" maxlength="100" placeholder="e.g. testing, documentation, debugging">
+            </div>
+            <div class="form-group">
+                <label for="catalogEditAuthors">Authors / Contributors</label>
+                <input type="text" id="catalogEditAuthors" class="form-control" maxlength="1000" placeholder="Comma-separated names">
+                <small style="color:var(--text-muted)">Separate multiple authors with commas.</small>
+            </div>
+            <div class="form-group">
+                <label for="catalogEditDescription" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                    <span>Description</span>
+                    <button type="button" id="catalogEditAiBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateDescription(false)">🤖 AI Gen</button>
+                </label>
+                <textarea id="catalogEditDescription" class="form-control" rows="3" maxlength="2000"></textarea>
+            </div>
+            <div class="form-group">
+                <label for="catalogEditContent">Content (README / main file)</label>
+                <textarea id="catalogEditContent" class="form-control" rows="14" style="font-family:monospace"></textarea>
+            </div>
+            <div class="form-group" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+                <button type="button" class="btn btn-secondary" onclick="closeCatalogEditModal()">Cancel</button>
+                <button type="submit" id="catalogEditSaveBtn" class="btn btn-primary">Save to main</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+// AAP Extension install modal
+document.getElementById('downloadExtensionLink').addEventListener('click', function(e) {
+    e.preventDefault();
+    document.getElementById('aapInstallModal').style.display = 'flex';
+});
+function closeAapInstallModal() {
+    document.getElementById('aapInstallModal').style.display = 'none';
+}
+document.getElementById('aapInstallModal').addEventListener('click', function(e) {
+    if (e.target === this) closeAapInstallModal();
+});
+</script>
 <script src="/js/auth.js"></script>
 <script src="/js/agent-cards.js"></script>
 <script src="/js/search.js"></script>
@@ -318,5 +507,28 @@
 <script src="/js/install.js"></script>
 <script src="/js/install-modal.js"></script>
 <script src="/js/app.js"></script>
+<script>
+// Show the current AAP extension version and the exact versioned filename
+(async function loadExtensionVersion() {
+    try {
+        const res = await fetch(`${API_BASE_URL}/extension-version`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const version = data.version;
+        const downloadUrl = data.download_url;
+        const filename = downloadUrl.split('/').pop();
+        const filenameEl = document.getElementById('aapVsixFilename');
+        if (filenameEl) filenameEl.textContent = filename;
+        const downloadBtn = document.getElementById('aapDownloadBtn');
+        if (downloadBtn) {
+            downloadBtn.href = downloadUrl;
+            downloadBtn.setAttribute('download', filename);
+            downloadBtn.textContent = `⬇ Download v${version}`;
+        }
+    } catch (e) {
+        console.warn('Could not load extension version:', e);
+    }
+})();
+</script>
 </body>
 </html>

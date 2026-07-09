@@ -20,11 +20,15 @@ PUBLIC_ROUTES = {
     "/api/auth/register",
     "/api/auth/logout",
     "/api/auth/refresh",
+    "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+    "/api/extension-version",
 }
 
 # Routes that start with these prefixes don't require auth
 PUBLIC_PREFIXES = [
     "/api/agents",  # GET agents is public; POST requires auth (handled in route)
+    "/api/catalog",  # GET catalog listings are public; uploads/sync require auth
 ]
 
 
