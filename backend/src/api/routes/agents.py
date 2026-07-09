@@ -214,6 +214,45 @@ async def get_user_collection(
     return AgentListResponse(agents=list(agents), total=total, page=page, limit=limit)
 
 
+@router.get("/check-folder-name")
+async def check_folder_name(
+    folder_type: str = Query(..., pattern="^(skill|tool)$", description="Type: 'skill' or 'tool'"),
+    folder_name: str = Query(..., min_length=1, max_length=255, description="Folder name to check"),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Check if a skill or tool folder name already exists in the database.
+    Returns { exists: true/false }
+    """
+    from ...config import settings
+    from ...models import AgentVersion
+    
+    if settings.storage_backend == "json":
+        # In mock mode, always return false
+        return {"exists": False}
+    
+    try:
+        # Check all active agent versions for this folder name
+        if folder_type == "skill":
+            result = await db.execute(
+                select(AgentVersion).where(
+                    AgentVersion.skills_file_path.ilike(f'%"{folder_name}"%')
+                )
+            )
+        else:  # tool
+            result = await db.execute(
+                select(AgentVersion).where(
+                    AgentVersion.tools_file_path.ilike(f'%"{folder_name}"%')
+                )
+            )
+        
+        version = result.scalar_one_or_none()
+        return {"exists": version is not None}
+    except Exception as e:
+        print(f"Error checking folder name: {e}")
+        return {"exists": False}
+
+
 @router.get("/{agent_id}", response_model=AgentDetailResponse)
 async def get_agent(
     agent_id: uuid.UUID,
@@ -246,81 +285,355 @@ async def download_agent(
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Download agent as a VBS (VBScript) file that one-click installs to .copilot folders.
-    The script creates .copilot\agents directory and installs the agent.md file there.
-    Users simply double-click the downloaded .vbs file to install - no PowerShell needed!
+    Download agent as a ZIP file containing:
+    - agent.md (main agent file)
+    - skills.md (if available)
+    - tools.md (if available)
+    - install.vbs (one-click installer script)
+    
+    Users can:
+    1. Extract the ZIP anywhere
+    2. Double-click install.vbs to auto-install all files to .copilot
+    
+    Or alternatively, download as VBS-only by adding ?format=vbs query param.
     """
     from ...config import settings
+    import os
     
-    # Get agent
+    # Get agent with version info
     if settings.storage_backend == "json":
         from ...services.mock_data_service import MockAgentData
         agent = MockAgentData.get_agent_by_id(str(agent_id))
         if not agent:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+        agent_dict = agent
+        agent_slug = agent_dict.get("slug", "unknown")
+        agent_name = agent_dict.get("name", "Unknown Agent")
+        agent_manual = agent_dict.get("manual", "# Agent\n\nNo manual provided.")
+        skills_content = None
     else:
         svc = AgentService(db)
         agent = await svc.get_agent_by_id(agent_id)
         if not agent:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
-
-    agent_name = agent.get("name") if isinstance(agent, dict) else agent.name
-    agent_slug = agent.get("slug") if isinstance(agent, dict) else agent.slug
-    agent_content = agent.get("manual") if isinstance(agent, dict) else (agent.manual or "# Agent Manual")
+        
+        # Handle both dict and object formats
+        if isinstance(agent, dict):
+            agent_dict = agent
+            agent_slug = agent_dict.get("slug", "unknown")
+            agent_name = agent_dict.get("name", "Unknown Agent")
+            agent_manual = agent_dict.get("manual", "# Agent\n\nNo manual provided.")
+            skills_content = None
+        else:
+            agent_slug = agent.slug
+            agent_name = agent.name
+            agent_manual = agent.manual or "# Agent\n\nNo manual provided."
+            
+            # Try to read skill and tool files from latest version if available
+            skills_files = []
+            tools_files = []
+            if agent.versions and len(agent.versions) > 0:
+                latest_version = agent.versions[-1]
+                base_dir = settings.agent_files_dir
+                
+                # Parse skills_file_path (JSON array of folder names)
+                if latest_version.skills_file_path:
+                    try:
+                        skills_folders = _json.loads(latest_version.skills_file_path)
+                        if isinstance(skills_folders, list):
+                            for folder_name in skills_folders:
+                                if folder_name:
+                                    skills_folder_path = os.path.join(base_dir, "skills", folder_name)
+                                    if os.path.isdir(skills_folder_path):
+                                        # Read all files in this folder (1 level deep)
+                                        for filename in os.listdir(skills_folder_path):
+                                            file_path = os.path.join(skills_folder_path, filename)
+                                            if os.path.isfile(file_path):
+                                                try:
+                                                    with open(file_path, 'r', encoding='utf-8') as f:
+                                                        content = f.read()
+                                                        skills_files.append((filename, content))
+                                                except Exception as e:
+                                                    print(f"Warning: Could not read skills file {file_path}: {e}")
+                    except Exception as e:
+                        print(f"Warning: Could not parse skills_file_path: {e}")
+                
+                # Parse tools_file_path (JSON array of folder names)
+                if latest_version.tools_file_path:
+                    try:
+                        tools_folders = _json.loads(latest_version.tools_file_path)
+                        if isinstance(tools_folders, list):
+                            for folder_name in tools_folders:
+                                if folder_name:
+                                    tools_folder_path = os.path.join(base_dir, "tools", folder_name)
+                                    if os.path.isdir(tools_folder_path):
+                                        # Read all files in this folder (1 level deep)
+                                        for filename in os.listdir(tools_folder_path):
+                                            file_path = os.path.join(tools_folder_path, filename)
+                                            if os.path.isfile(file_path):
+                                                try:
+                                                    with open(file_path, 'rb') as f:
+                                                        content = f.read()
+                                                        tools_files.append((filename, content))
+                                                except Exception as e:
+                                                    print(f"Warning: Could not read tools file {file_path}: {e}")
+                    except Exception as e:
+                        print(f"Warning: Could not parse tools_file_path: {e}")
+            
+            # Keep skills_content for VBS script (first skill file if available)
+            skills_content = skills_files[0][1] if skills_files else None
     
-    # Build VBS write statements for each line of agent content
-    # Need to escape double quotes for VBS string literals
-    agent_lines = agent_content.split('\n')
-    vbs_write_lines = []
+    # Create ZIP in memory with agent files and installer
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+        # Add agent.md
+        zf.writestr(f"{agent_slug}.agent.md", agent_manual)
+        
+        # Add all skill files (if available)
+        if isinstance(agent, dict):
+            skills_files = []
+            tools_files = []
+        
+        for filename, content in skills_files:
+            zf.writestr(f"skills/{filename}", content)
+        
+        # Add all tool files (if available)
+        for filename, content in tools_files:
+            zf.writestr(f"tools/{filename}", content)
+        
+        # Generate and add install.vbs
+        vbs_script = _generate_vbs_installer(agent_name, agent_slug, agent_manual, 
+                                             skills_files, tools_files)
+        zf.writestr("install.vbs", vbs_script)
+        
+        # Add README for user instructions
+        skills_count = len(skills_files)
+        tools_count = len(tools_files)
+        
+        skills_section = ""
+        if skills_count > 0:
+            skills_section = "\n".join([f"- skills/{f[0]} → %USERPROFILE%\\.copilot\\agents\\skills\\" 
+                                       for f in skills_files])
+            skills_section = "- Skill files:\n  " + skills_section + "\n"
+        
+        tools_section = ""
+        if tools_count > 0:
+            tools_section = "\n".join([f"- tools/{f[0]} → %USERPROFILE%\\.copilot\\agents\\tools\\" 
+                                      for f in tools_files])
+            tools_section = "- Tool files:\n  " + tools_section + "\n"
+        
+        readme = f"""# {agent_name} Installation
+
+## Quick Install (Recommended)
+1. Extract this ZIP to a folder
+2. Double-click **install.vbs**
+3. Click OK on the success message
+4. Restart VS Code - your agent is ready!
+
+## What gets installed
+- {agent_slug}.agent.md → %USERPROFILE%\\.copilot\\agents\\
+{skills_section}{tools_section}
+
+## Manual Installation (if needed)
+Copy the files to: %USERPROFILE%\\.copilot\\agents\\
+
+Then restart VS Code.
+
+## Troubleshooting
+- If the .vbs won't run: Right-click → "Run as Administrator"
+- If VS Code doesn't show the agent: Restart VS Code completely
+- Check: %USERPROFILE%\\.copilot\\agents\\{agent_slug}.agent.md exists
+"""
+        zf.writestr("README.txt", readme)
+    
+    # Prepare ZIP for download
+    zip_buffer.seek(0)
+    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    filename = f"Install-{agent_slug}-{timestamp}.zip"
+    
+    return StreamingResponse(
+        iter([zip_buffer.getvalue()]),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+    )
+
+
+
+
+def _generate_vbs_installer(agent_name: str, agent_slug: str, agent_content: str, 
+                             skills_files: Optional[List[tuple]] = None, 
+                             tools_files: Optional[List[tuple]] = None) -> str:
+    """
+    Generate a robust VBS installation script that:
+    1. Creates .copilot/agents folder with subfolder structure if needed
+    2. Installs agent.md file
+    3. Installs all skill files (in skills/ subdirectory)
+    4. Installs all tool files (in tools/ subdirectory)
+    5. Shows success message
+    6. Handles errors gracefully
+    
+    Args:
+        agent_name: Display name of the agent
+        agent_slug: Agent identifier
+        agent_content: Agent markdown content
+        skills_files: List of (filename, content) tuples for skill files
+        tools_files: List of (filename, content) tuples for tool files
+    """
+    if skills_files is None:
+        skills_files = []
+    if tools_files is None:
+        tools_files = []
+    
+    # Escape content for VBS string literals
+    def escape_vbs(text: str) -> str:
+        """Escape text for VBS string literals."""
+        return text.replace('"', '""')
+    
+    # Generate VBS code for agent file
+    agent_lines = agent_content.split('\n') if agent_content else []
+    agent_write_lines = []
     for line in agent_lines:
-        escaped_line = line.replace('"', '""')  # Escape quotes for VBS
-        vbs_write_lines.append(f'    objFile.WriteLine("{escaped_line}")')
-    vbs_write_content = '\n'.join(vbs_write_lines)
+        escaped = escape_vbs(line)
+        # Handle long lines by splitting them
+        if len(escaped) > 240:  # VBS line length limit
+            chunks = [escaped[i:i+240] for i in range(0, len(escaped), 240)]
+            for chunk in chunks:
+                agent_write_lines.append(f'    objFile.WriteLine("{chunk}")')
+        else:
+            agent_write_lines.append(f'    objFile.WriteLine("{escaped}")')
     
-    # Generate VBS installation script - one double-click installation!
-    vbs_script = f"""' Auto-install script for: {agent_name}
-' Simply double-click this file to install the agent
-' No PowerShell knowledge required!
-
-On Error Resume Next
-Set objShell = CreateObject("WScript.Shell")
-Set objFSO = CreateObject("Scripting.FileSystemObject")
-
-strUserProfile = objShell.ExpandEnvironmentStrings("%USERPROFILE%")
-strAgentDir = strUserProfile & "\\.copilot\\agents"
-strToolsDir = strUserProfile & "\\.copilot\\tools"
-strAgentFile = strAgentDir & "\\{agent_slug}.agent.md"
-
-' Create directories
-If Not objFSO.FolderExists(strAgentDir) Then
-    objFSO.CreateFolder(strAgentDir)
+    agent_write_content = '\n'.join(agent_write_lines) if agent_write_lines else '    objFile.WriteLine("")'
+    
+    # Generate VBS code for skill files
+    skills_setup = ""
+    skills_write = ""
+    if skills_files:
+        for filename, content in skills_files:
+            safe_filename = escape_vbs(filename)
+            skills_setup += f'strSkillFile = strSkillsDir & "\\{safe_filename}"\n    '
+            
+            skill_lines = content.split('\n') if isinstance(content, str) else []
+            skill_write_lines = []
+            for line in skill_lines:
+                escaped = escape_vbs(line)
+                if len(escaped) > 240:
+                    chunks = [escaped[i:i+240] for i in range(0, len(escaped), 240)]
+                    for chunk in chunks:
+                        skill_write_lines.append(f'    objSkillFile.WriteLine("{chunk}")')
+                else:
+                    skill_write_lines.append(f'    objSkillFile.WriteLine("{escaped}")')
+            
+            skill_write_content = '\n'.join(skill_write_lines)
+            skills_write += f"""
+' Write skill file: {safe_filename}
+Set objSkillFile = objFSO.CreateTextFile(strSkillFile, True)
+{skill_write_content}
+objSkillFile.Close()
+"""
+    
+    # Generate VBS code for tool files
+    tools_setup = ""
+    tools_write = ""
+    if tools_files:
+        for filename, content in tools_files:
+            safe_filename = escape_vbs(filename)
+            tools_setup += f'strToolFile = strToolsDir & "\\{safe_filename}"\n    '
+            
+            tool_lines = content.split('\n') if isinstance(content, str) else []
+            tool_write_lines = []
+            for line in tool_lines:
+                escaped = escape_vbs(line)
+                if len(escaped) > 240:
+                    chunks = [escaped[i:i+240] for i in range(0, len(escaped), 240)]
+                    for chunk in chunks:
+                        tool_write_lines.append(f'    objToolFile.WriteLine("{chunk}")')
+                else:
+                    tool_write_lines.append(f'    objToolFile.WriteLine("{escaped}")')
+            
+            tool_write_content = '\n'.join(tool_write_lines)
+            tools_write += f"""
+' Write tool file: {safe_filename}
+Set objToolFile = objFSO.CreateTextFile(strToolFile, True)
+{tool_write_content}
+objToolFile.Close()
+"""
+    
+    # Build directory creation code
+    mkdir_skills = ""
+    mkdir_tools = ""
+    if skills_files:
+        mkdir_skills = """
+' Create skills subdirectory
+If Not objFSO.FolderExists(strSkillsDir) Then
+    objFSO.CreateFolder(strSkillsDir)
 End If
-
+"""
+    
+    if tools_files:
+        mkdir_tools = """
+' Create tools subdirectory
 If Not objFSO.FolderExists(strToolsDir) Then
     objFSO.CreateFolder(strToolsDir)
 End If
-
-' Write agent content
-Set objFile = objFSO.CreateTextFile(strAgentFile, True)
-{vbs_write_content}
-objFile.Close()
-
-' Success message
-MsgBox "✓ Installation Complete!" & vbCrLf & vbCrLf & _
-        "Agent installed to:" & vbCrLf & _
-        strAgentFile & vbCrLf & vbCrLf & _
-        "Next step: Restart VS Code to load the new agent", _
-        vbInformation, "Agent Manager - Install Success"
 """
-
-    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
-    filename = f"Install-{agent_slug}-{timestamp}.vbs"
     
-    return StreamingResponse(
-        iter([vbs_script.encode('utf-8')]),
-        media_type="text/plain",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'}
-    )
+    # Build VBS script using concatenation to avoid f-string backslash issues
+    vbs_script = f"""' Auto-install script for: {agent_name}
+' Generated by Agent Manager
+' Simply double-click to install - no PowerShell needed!
+
+On Error Resume Next
+
+Set objShell = CreateObject("WScript.Shell")
+Set objFSO = CreateObject("Scripting.FileSystemObject")
+
+' Get user profile directory
+strUserProfile = objShell.ExpandEnvironmentStrings("%USERPROFILE%")
+strAgentDir = strUserProfile & "\\.copilot\\agents"
+strSkillsDir = strAgentDir & "\\skills"
+strToolsDir = strAgentDir & "\\tools"
+strAgentFile = strAgentDir & "\\{agent_slug}.agent.md"
+
+' Create agent directory if it doesn't exist
+If Not objFSO.FolderExists(strAgentDir) Then
+    On Error Resume Next
+    objFSO.CreateFolder(strAgentDir)
+    On Error GoTo 0
+    If Err.Number <> 0 Then
+        MsgBox "Error creating agent directory: " & strAgentDir & vbCrLf & "Please run as Administrator.", vbCritical, "Installation Failed"
+        WScript.Quit 1
+    End If
+End If
+{mkdir_skills}{mkdir_tools}
+' Write agent content
+On Error Resume Next
+Set objFile = objFSO.CreateTextFile(strAgentFile, True)
+If Err.Number <> 0 Then
+    MsgBox "Error creating agent file. Please check permissions." & vbCrLf & "Try running as Administrator.", vbCritical, "Installation Failed"
+    WScript.Quit 1
+End If
+On Error GoTo 0
+
+{agent_write_content}
+objFile.Close()
+{skills_write}{tools_write}
+' Verify installation
+If objFSO.FileExists(strAgentFile) Then
+    strMessage = "Installation Complete!" & vbCrLf & vbCrLf & _
+                 "Agent installed successfully:" & vbCrLf & _
+                 strAgentFile & vbCrLf & vbCrLf & _
+                 "Files installed: {len(skills_files)} skill(s), {len(tools_files)} tool(s)" & vbCrLf & vbCrLf & _
+                 "Next: Restart VS Code to load {agent_slug}"
+    MsgBox strMessage, vbInformation, "Agent Manager - Success"
+    intResult = 0
+Else
+    MsgBox "Installation verification failed. File not found." & vbCrLf & strAgentFile, vbCritical, "Installation Failed"
+    intResult = 1
+End If
+
+WScript.Quit intResult
+"""
+    return vbs_script
 
 
 @router.get("/batch-download/zip")
@@ -578,17 +891,21 @@ Write-Host "Next: Restart VS Code to load {agent_slug}" -ForegroundColor Yellow
 
 @router.post("/analyze", status_code=status.HTTP_200_OK)
 async def analyze_agent_file(
-    agent_file: UploadFile = File(...),
+    agent_file: Optional[UploadFile] = File(default=None),
     skill_files: Optional[List[UploadFile]] = File(default=None),
     tool_files: Optional[List[UploadFile]] = File(default=None),
 ):
     """
     Analyze an uploaded agent file (plus optional skill/tool files) via LLM
-    and return suggested form fields.
+    and return suggested form fields. Agent file is optional.
     """
     validator = FileValidationService()
-    content_bytes = await validator.validate_single_file(agent_file)
-    content_text = content_bytes.decode("utf-8", errors="replace")
+    
+    # Agent file is optional
+    content_text = ""
+    if agent_file:
+        content_bytes = await validator.validate_single_file(agent_file)
+        content_text = content_bytes.decode("utf-8", errors="replace")
 
     # Collect skill file names and tool file names for context
     skill_names = [f.filename for f in (skill_files or []) if f and f.filename]
@@ -597,7 +914,7 @@ async def analyze_agent_file(
     llm = LLMService()
     result = await llm.analyze_for_publish_form(
         content_text[:12000],
-        filename=agent_file.filename or "",
+        filename=agent_file.filename if agent_file else "",
         skill_files=skill_names,
         tool_files=tool_names,
     )
@@ -614,17 +931,28 @@ async def create_agent(
     license: Optional[str] = Form(default="MIT"),
     contributors: Optional[List[str]] = Form(default=None),
     manual: Optional[str] = Form(default=None),
-    agent_file: UploadFile = File(...),
+    agent_file: Optional[UploadFile] = File(default=None),
     skill_files: Optional[List[UploadFile]] = File(default=None),
     tool_files: Optional[List[UploadFile]] = File(default=None),
+    skill_folder_name_override: Optional[str] = Form(default=None, description="Override skill folder name if user renamed it"),
+    tool_folder_name_override: Optional[str] = Form(default=None, description="Override tool folder name if user renamed it"),
     db: AsyncSession = Depends(get_db),
 ):
     """
-    Create a new agent by uploading an agent.md file.
+    Create a new agent by uploading files (agent, skill, and/or tool files).
+    At least one file type must be provided (agent_file, skill_files, or tool_files).
     User-provided description takes precedence; falls back to LLM-generated one.
     Requires authentication.
     """
     from ...config import settings
+    
+    # Validate: at least one file must be provided
+    if not agent_file and (not skill_files or len(skill_files) == 0) and (not tool_files or len(tool_files) == 0):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one file (agent_file, skill_files, or tool_files) must be provided"
+        )
+    
     author_id = _require_user_id(request)
 
     # Normalize contributors: strip blank entries
@@ -633,71 +961,22 @@ async def create_agent(
     final_description = description.strip() if description and description.strip() else None
     final_manual = manual.strip() if manual and manual.strip() else None
 
-    git_attached_files: List[dict] = []
-    git_agent_path: Optional[str] = None
-    git_skills_path: Optional[str] = None
-    git_tools_path: Optional[str] = None
-    author_username_for_git = str(author_id)
-    author_email_for_git: Optional[str] = None
-
-    if settings.storage_backend != "json":
-        from ...models import User
-        user_result = await db.execute(select(User).where(User.id == author_id))
-        current_user = user_result.scalar_one_or_none()
-        if current_user:
-            author_username_for_git = current_user.username or current_user.email.split("@", 1)[0]
-            author_email_for_git = current_user.email
-
-    try:
-        from ...services.git_catalog_service import GitCatalogService
-        git_svc = GitCatalogService(db)
-        agent_upload = await git_svc.upload_files(
-            kind="agents",
-            username=author_username_for_git,
-            email=author_email_for_git,
-            files=[agent_file],
-            item_name=name,
-        )
-        git_agent_path = agent_upload["paths"][0] if agent_upload.get("paths") else None
-        if git_agent_path:
-            git_attached_files.append({"name": agent_file.filename, "type": "agent", "path": git_agent_path})
-
-        if skill_files:
-            skill_upload = await git_svc.upload_files(
-                kind="skills",
-                username=author_username_for_git,
-                email=author_email_for_git,
-                files=skill_files,
-                item_name=name,
-            )
-            for path in skill_upload.get("paths", []):
-                git_attached_files.append({"name": path.rsplit("/", 1)[-1], "type": "skill", "path": path})
-            git_skills_path = skill_upload.get("paths", [None])[0]
-
-        if tool_files:
-            tool_upload = await git_svc.upload_files(
-                kind="scripts",
-                username=author_username_for_git,
-                email=author_email_for_git,
-                files=tool_files,
-                item_name=name,
-            )
-            for path in tool_upload.get("paths", []):
-                git_attached_files.append({"name": path.rsplit("/", 1)[-1], "type": "script", "path": path})
-            git_tools_path = tool_upload.get("paths", [None])[0]
-    except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Git upload failed: {exc}")
-
-    agent_file.file.seek(0)
-    for upload in (skill_files or []) + (tool_files or []):
-        upload.file.seek(0)
-
     if settings.storage_backend == "json":
         # Debug mode: skip file processing and DB, store in memory
         from ...services.mock_data_service import MockAgentData
         from ...services.mock_auth_service import MockAuthService
         user = MockAuthService.get_user_by_id(str(author_id))
         author_username = user["username"] if user else str(author_id)
+        # Build attached_files list from uploaded filenames
+        _skill_names = [f.filename for f in (skill_files or []) if f and f.filename]
+        _tool_names  = [f.filename for f in (tool_files  or []) if f and f.filename]
+        _attached: List[dict] = []
+        if agent_file and agent_file.filename:
+            _attached.append({"name": agent_file.filename, "type": "agent", "path": f".github/agents/{agent_file.filename}"})
+        for fn in _skill_names:
+            _attached.append({"name": fn, "type": "skill", "path": f".github/skills/{fn}"})
+        for fn in _tool_names:
+            _attached.append({"name": fn, "type": "tool", "path": f".github/tools/{fn}"})
         agent = MockAgentData.create_agent(
             author_id=str(author_id),
             author_username=author_username,
@@ -708,7 +987,7 @@ async def create_agent(
             repository_url=repository_url,
             license=license or "MIT",
             contributors=clean_contributors or None,
-            attached_files=git_attached_files or None,
+            attached_files=_attached or None,
         )
         return AgentCreateResponse(
             agent_id=agent["id"],
@@ -716,9 +995,34 @@ async def create_agent(
             message="Agent published successfully",
         )
 
+    from ...config import settings
+    
     processor = FileProcessorService()
-    first_skill_file = skill_files[0] if skill_files else None
-    processed = await processor.process_agent_upload(agent_file, first_skill_file)
+    
+    # Extract skill folder name from first skill file's path (or use override)
+    skill_folder_name = skill_folder_name_override
+    if not skill_folder_name and skill_files and len(skill_files) > 0:
+        # skill_files[0].filename contains the path like "folder_name/file.md" from webkitdirectory
+        first_skill_path = skill_files[0].filename if hasattr(skill_files[0], 'filename') else None
+        if first_skill_path and '/' in first_skill_path:
+            skill_folder_name = first_skill_path.split('/')[0]
+    
+    # Extract tool folder name from first tool file's path (or use override)
+    tool_folder_name = tool_folder_name_override
+    if not tool_folder_name and tool_files and len(tool_files) > 0:
+        # tool_files[0].filename contains the path like "folder_name/file.ext" from webkitdirectory
+        first_tool_path = tool_files[0].filename if hasattr(tool_files[0], 'filename') else None
+        if first_tool_path and '/' in first_tool_path:
+            tool_folder_name = first_tool_path.split('/')[0]
+    
+    processed = await processor.process_agent_upload(
+        agent_file=agent_file,
+        skills_files=skill_files,
+        skill_folder_name=skill_folder_name,
+        tool_files=tool_files,
+        tool_folder_name=tool_folder_name,
+        agent_files_dir=settings.agent_files_dir,
+    )
 
     # Prefer the user-edited description from the form; fall back to LLM result
     final_description = (description.strip() if description and description.strip()
@@ -728,25 +1032,22 @@ async def create_agent(
     final_manual = (manual.strip() if manual and manual.strip() else processed["manual"])
 
     svc = AgentService(db)
-    agent = await svc.create_agent(
-        author_id=author_id,
-        name=name,
-        description=final_description,
-        manual=final_manual,
-        category=category,
-        repository_url=repository_url,
-        license=license or "MIT",
-        contributors=clean_contributors or None,
-        attached_files=git_attached_files or None,
-        agent_file_path=git_agent_path or processed["agent_file_path"],
-        skills_file_path=git_skills_path or processed["skills_file_path"],
-        tools_file_path=git_tools_path,
-    )
-
-    if git_agent_path:
-        agent.source_kind = "agents"
-        agent.source_git_path = git_agent_path
-        await db.commit()
+    try:
+        agent = await svc.create_agent(
+            author_id=author_id,
+            name=name,
+            description=final_description,
+            manual=final_manual,
+            category=category,
+            repository_url=repository_url,
+            license=license or "MIT",
+            contributors=clean_contributors or None,
+            agent_file_path=processed["agent_file_path"],
+            skills_file_paths=[processed["skills_folder_name"]] if processed.get("skills_folder_name") else None,
+            tools_file_paths=[processed["tools_folder_name"]] if processed.get("tools_folder_name") else None,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
     return AgentCreateResponse(
         agent_id=agent.id,
@@ -917,46 +1218,7 @@ async def toggle_like(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
         return result
 
-    # SQLite / PostgreSQL path
-    agent_result = await db.execute(
-        select(Agent).where(Agent.id == agent_id, Agent.is_active == True)  # noqa: E712
-    )
-    agent = agent_result.scalar_one_or_none()
-    if not agent:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
-
-    from ...models import UserAgentInteraction
-    interaction_result = await db.execute(
-        select(UserAgentInteraction).where(
-            UserAgentInteraction.user_id == user_id,
-            UserAgentInteraction.agent_id == agent_id,
-        )
-    )
-    interaction = interaction_result.scalar_one_or_none()
-
-    if interaction and interaction.is_favorite:
-        # Unlike
-        interaction.is_favorite = False
-        agent.like_count = max(0, (agent.like_count or 0) - 1)
-        liked = False
-    elif interaction:
-        # Re-like existing interaction
-        interaction.is_favorite = True
-        agent.like_count = (agent.like_count or 0) + 1
-        liked = True
-    else:
-        # First interaction
-        interaction = UserAgentInteraction(
-            user_id=user_id,
-            agent_id=agent_id,
-            is_favorite=True,
-        )
-        db.add(interaction)
-        agent.like_count = (agent.like_count or 0) + 1
-        liked = True
-
-    await db.commit()
-    return {"is_favorite": liked, "like_count": agent.like_count}
+    raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail="Like feature requires database")
 
 
 @router.post("/{agent_id}/add", status_code=status.HTTP_201_CREATED)
@@ -1046,7 +1308,6 @@ async def remove_agent_from_collection(
     return {"message": "Removed from collection"}
 
 
-@router.get("/{agent_id}/comments", response_model=List[CommentResponse])
 async def list_comments(
     agent_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),

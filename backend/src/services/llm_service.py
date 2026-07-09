@@ -60,15 +60,6 @@ FORM_ANALYSIS_SYSTEM_PROMPT = (
     "Return ONLY the JSON object with no other text. Every field is required — do not omit any."
 )
 
-CATALOG_ANALYSIS_SYSTEM_PROMPT = (
-    "You are a technical catalog curator for VS Code AI development assets. "
-    "Analyze the provided repository item summary (which includes README content and the list of files "
-    "in the skill/script folder) and return ONLY a JSON object with exactly two keys: "
-    '"description" (a clear summary of what the item is and does, no more than 100 words) and '
-    '"tags" (a JSON array of 3 to 8 lowercase search tags, each 1-3 words, no punctuation except hyphen). '
-    "Prefer domain tags users would search for, such as testing, gtest, jira, confluence, flashing, debugging, plantuml, requirements, build, canoe, mcp, hooks."
-)
-
 
 
 def _extract_from_content(content: str, filename: str = "") -> dict:
@@ -290,87 +281,8 @@ def parse_form_analysis(response_text: str) -> dict:
     }
 
 
-def _limit_words(text: str, max_words: int) -> str:
-    words = str(text).split()
-    if len(words) <= max_words:
-        return " ".join(words)
-    return " ".join(words[:max_words])
-
-
-def parse_catalog_analysis(response_text: str) -> dict:
-    defaults = {"description": "", "tags": []}
-    if not response_text or not response_text.strip():
-        return defaults
-    text = response_text.strip()
-    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
-    if fence_match:
-        text = fence_match.group(1).strip()
-    try:
-        data = json.loads(text)
-    except (json.JSONDecodeError, ValueError):
-        return defaults
-    description = _limit_words(str(data.get("description") or ""), 100)
-    raw_tags = data.get("tags", [])
-    if not isinstance(raw_tags, list):
-        raw_tags = []
-    tags = []
-    for tag in raw_tags:
-        clean = re.sub(r"[^a-z0-9\-\s]", "", str(tag).lower()).strip()
-        clean = re.sub(r"\s+", " ", clean)
-        if clean and clean not in tags:
-            tags.append(clean[:40])
-    return {"description": description, "tags": tags[:8]}
-
-
-def fallback_catalog_analysis(kind: str, name: str, git_path: str, content: str) -> dict:
-    text = content or ""
-    description = ""
-    for line in text.splitlines():
-        clean = line.strip().strip("#-* `")
-        if clean and not clean.startswith("---") and len(clean) > 20:
-            description = _limit_words(clean, 100)
-            break
-    if not description:
-        description = f"{kind.rstrip('s').replace('-', ' ')} asset from {git_path}."
-
-    keywords = {
-        "gtest": ["gtest", "unit test", "coverage", "mock"],
-        "testing": ["test", "pytest", "unit", "integration"],
-        "jira": ["jira", "ticket", "issue", "subtask"],
-        "confluence": ["confluence", "wiki", "page"],
-        "debugging": ["debug", "breakpoint", "trace"],
-        "flashing": ["flash", "ecu", "firmware"],
-        "build": ["build", "compile", "cmake", "vs20"],
-        "plantuml": ["plantuml", "diagram", "uml"],
-        "requirements": ["requirement", "traceability", "mts"],
-        "canoe": ["canoe", "can"],
-        "mcp": ["mcp", "server"],
-        "hooks": ["hook", "settings"],
-    }
-    haystack = f"{kind} {name} {git_path} {text}".lower()
-    tags = [kind]
-    for tag, terms in keywords.items():
-        if any(term in haystack for term in terms):
-            tags.append(tag)
-    path_parts = re.split(r"[/_.\-\s]+", f"{name} {git_path}".lower())
-    for part in path_parts:
-        if 2 < len(part) <= 24 and part not in {"github", "skills", "scripts", "agents", "hooks", "servers", "agent", "json", "md"}:
-            tags.append(part)
-    deduped = []
-    for tag in tags:
-        if tag not in deduped:
-            deduped.append(tag)
-    return {"description": description, "tags": deduped[:8]}
-
-
 class LLMService:
     """Wraps the VIO API to analyze agent files and produce structured metadata."""
-
-    # Circuit breaker for catalog AI analysis. AI is disabled for the rest of the
-    # process only after several CONSECUTIVE failures, so a single transient blip on
-    # one item does not poison the whole sync run. Reset to 0 on any success.
-    _catalog_ai_consecutive_failures = 0
-    _catalog_ai_failure_threshold = 3
 
     def __init__(self):
         """Initialize LLM service with VIO client."""
@@ -442,37 +354,6 @@ class LLMService:
             llm_result["contributors"] = fallback["contributors"]
 
         return llm_result
-
-    async def analyze_catalog_item(self, kind: str, name: str, git_path: str, content: str) -> dict:
-        """Suggest a catalog description and search tags for synced git items."""
-        user_message = (
-            f"Kind: {kind}\n"
-            f"Name: {name}\n"
-            f"Git path: {git_path}\n\n"
-            f"Content summary:\n{content[:12000]}"
-        )
-        fallback = fallback_catalog_analysis(kind, name, git_path, content)
-        if LLMService._catalog_ai_consecutive_failures >= LLMService._catalog_ai_failure_threshold:
-            return fallback
-        try:
-            raw = await self._call_with_fallback_prompt(CATALOG_ANALYSIS_SYSTEM_PROMPT, user_message)
-            result = parse_catalog_analysis(raw)
-            LLMService._catalog_ai_consecutive_failures = 0
-        except Exception as exc:
-            LLMService._catalog_ai_consecutive_failures += 1
-            logger.warning(
-                "Catalog AI analysis failed, using fallback",
-                error=str(exc),
-                git_path=git_path,
-                consecutive_failures=LLMService._catalog_ai_consecutive_failures,
-            )
-            return fallback
-
-        if not result.get("description"):
-            result["description"] = fallback["description"]
-        if not result.get("tags"):
-            result["tags"] = fallback["tags"]
-        return result
 
     async def _call_with_fallback(self, user_message: str) -> str:
         """Try PRIMARY_MODEL, fall back to FALLBACK_MODEL on RateLimitError."""

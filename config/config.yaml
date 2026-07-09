@@ -1,0 +1,28 @@
+# VIO API Configuration - Local Development
+# For production, configure your actual VIO API credentials
+
+vio:
+  # VIO API base URL (placeholder for local development)
+  base_url: "https://vio.automotive-wan.com:446"
+  
+  # VIO API Token (placeholder for local development)
+  api_token: "dev_token_placeholder"
+  
+  # Default headers for VIO API
+  headers:
+    useLegacyCompletionsEndpoint: "false"
+    X-Tenant-ID: "default_tenant"
+  
+  # Embedding model to use
+  embedding_model: "amazon.titan-embed-text-v2:0"
+
+# RAG Configuration
+rag:
+  # Characters per chunk when splitting documents
+  chunk_size: 1000
+  
+  # Overlap between chunks in characters
+  chunk_overlap: 200
+  
+  # Number of top chunks to retrieve for context
+  top_k: 5

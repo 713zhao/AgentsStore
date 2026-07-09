@@ -26,43 +26,17 @@ config_path = Path(__file__).parent.parent.parent / "config" / "config.yaml"
 with open(config_path, 'r') as f:
     config = yaml.safe_load(f)
 
-
-def _get_env(name: str) -> Optional[str]:
-    """Read env vars, including Windows User/Machine values not inherited by this process."""
-    value = os.getenv(name)
-    if value:
-        return value
-    if os.name != "nt":
-        return None
-    try:
-        import winreg
-        locations = [
-            (winreg.HKEY_CURRENT_USER, r"Environment"),
-            (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-        ]
-        for root, key_path in locations:
-            try:
-                with winreg.OpenKey(root, key_path) as key:
-                    registry_value, _ = winreg.QueryValueEx(key, name)
-                    if registry_value:
-                        return str(registry_value)
-            except OSError:
-                continue
-    except Exception:
-        return None
-    return None
-
 # Get VIO configuration
 vio_config = config.get('vio', {})
-API_TOKEN = _get_env('VIO_API_TOKEN') or vio_config.get('api_token')
-BASE_URL = _get_env('VIO_BASE_URL') or vio_config.get('base_url', 'https://vio.automotive-wan.com:446')
+API_TOKEN = vio_config.get('api_token')
+BASE_URL = vio_config.get('base_url', 'https://vio.automotive-wan.com:446')
 HEADERS = vio_config.get('headers', {})
-EMBEDDING_MODEL = _get_env('VIO_EMBEDDING_MODEL') or vio_config.get('embedding_model', 'amazon.titan-embed-text-v2:0')
-PRIMARY_MODEL = _get_env('VIO_PRIMARY_MODEL') or vio_config.get('primary_model', 'Claude 4.5 Sonnet')
-FALLBACK_MODEL = _get_env('VIO_FALLBACK_MODEL') or vio_config.get('fallback_model', 'Claude 3.5 Sonnet')
+EMBEDDING_MODEL = vio_config.get('embedding_model', 'amazon.titan-embed-text-v2:0')
+PRIMARY_MODEL = vio_config.get('primary_model', 'Claude 4.5 Sonnet')
+FALLBACK_MODEL = vio_config.get('fallback_model', 'Claude 3.5 Sonnet')
 
 # Initialize OpenAI client with VIO configuration only if openai is available
-if HAS_OPENAI and API_TOKEN:
+if HAS_OPENAI:
     client = openai.AsyncOpenAI(
         api_key=API_TOKEN,
         base_url=BASE_URL,

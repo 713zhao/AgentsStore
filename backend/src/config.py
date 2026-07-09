@@ -16,17 +16,9 @@ class Settings(BaseSettings):
 
     # SQLite — used when storage_backend = "sqlite"
     sqlite_path: str = "./backend/data/agents.db"
-
-    # Agent Files Storage - local development
-    agent_files_dir: str = "./backend/data/agent_files"
-
-    # Git-backed catalog storage
-    git_catalog_repo_url: str = "https://github-ix.int.automotive-wan.com/uidc1098/ai4dev.git"
-    git_catalog_repo_path: str = "./backend/data/ai4dev"
-    git_catalog_main_branch: str = "main"
-    git_catalog_root: str = ".github"
-    git_catalog_branch_prefix: str = "personal"
-    git_catalog_sync_interval_hours: int = 24
+    
+    # Agent Files Storage
+    agent_files_dir: str = "./data/agent_files"
     
     # Redis
     redis_url: str = "redis://localhost:6379"
@@ -44,18 +36,6 @@ class Settings(BaseSettings):
     # SendGrid
     sendgrid_api_key: str = ""
     sendgrid_from_email: str = "noreply@agentsmanager.local"
-
-    # Microsoft Graph API (recommended for Office 365)
-    azure_tenant_id: str = ""
-    azure_client_id: str = ""
-    azure_client_secret: str = ""
-
-    # SMTP (Office 365) — fallback
-    smtp_email: str = ""
-    smtp_password: str = ""
-    smtp_host: str = "smtp.office365.com"
-    smtp_port: int = 587
-    app_base_url: str = "http://localhost:3000"
     
     # Application
     app_name: str = "VS Code Agent Manager"

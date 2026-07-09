@@ -12,6 +12,9 @@ MAX_INDIVIDUAL_FILE_SIZE = 5 * 1024 * 1024   # 5 MB
 MAX_TOTAL_FILE_SIZE = 15 * 1024 * 1024        # 15 MB
 
 # Allowed file extensions for agent uploads
+# Agent files: .md, .txt, .zip
+# Skill files: .md (markdown documentation)
+# Tool files: Any common script/config extension
 ALLOWED_FILE_TYPES = {
     "text/markdown": [".md"],
     "text/plain": [".md", ".txt"],
@@ -19,7 +22,34 @@ ALLOWED_FILE_TYPES = {
     "application/octet-stream": [".md", ".zip"],
 }
 
-ALLOWED_EXTENSIONS = {".md", ".txt", ".zip"}
+ALLOWED_EXTENSIONS = {
+    # Agent/Skill/Doc files
+    ".md", ".txt", ".zip",
+    # Python
+    ".py", ".pyw", ".pyc",
+    # Shell scripting
+    ".sh", ".bash", ".zsh",
+    # Windows scripting
+    ".bat", ".cmd", ".ps1", ".psm1", ".psd1",
+    # JavaScript/TypeScript
+    ".js", ".ts", ".jsx", ".tsx", ".mjs",
+    # Ruby
+    ".rb",
+    # Go
+    ".go",
+    # Java
+    ".java", ".jar",
+    # C#
+    ".cs", ".csproj",
+    # C/C++
+    ".c", ".cpp", ".h", ".hpp", ".cc", ".cxx",
+    # Configuration files
+    ".yaml", ".yml", ".json", ".toml", ".xml", ".ini", ".conf", ".config",
+    # Other common extensions
+    ".example", ".env", ".sample", ".template",
+    ".pl", ".php", ".rb", ".groovy", ".scala",
+    ".rs", ".swift", ".kt", ".gradle",
+}
 
 # Patterns that indicate potentially malicious content in markdown files
 MALICIOUS_PATTERNS = [

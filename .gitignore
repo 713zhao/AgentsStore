@@ -4,11 +4,10 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .mypy_cache/
-.ruff_cache/
 .DS_Store
-Thumbs.db
 backend/config/config.yaml
 backend/data/
+data/
 *.log
 *_err.log
-*.pid
+frontend/serve.py

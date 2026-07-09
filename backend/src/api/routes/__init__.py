@@ -54,13 +54,6 @@ def include_routes():
         print(f"[Routes] ✗ Failed to import users routes: {e}")
 
     try:
-        from .catalog import router as catalog_routes
-        api_router.include_router(catalog_routes, prefix="/catalog", tags=["Git Catalog"])
-        print("[Routes] ✓ Git catalog routes registered")
-    except ImportError as e:
-        print(f"[Routes] ✗ Failed to import catalog routes: {e}")
-
-    try:
         from .installation import router as install_routes
         api_router.include_router(install_routes, prefix="/agents", tags=["Installation"])
     except ImportError:
@@ -77,10 +70,3 @@ def include_routes():
         api_router.include_router(users_routes, prefix="/users", tags=["Users"])
     except ImportError:
         pass
-
-    try:
-        from .extension import router as extension_routes
-        api_router.include_router(extension_routes, tags=["Extension"])
-        print("[Routes] ✓ Extension version route registered")
-    except ImportError as e:
-        print(f"[Routes] ✗ Failed to import extension routes: {e}")

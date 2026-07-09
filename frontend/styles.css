@@ -250,88 +250,6 @@ body {
     width: 100%;
 }
 
-.catalog-page {
-    padding: 1.5rem 2rem 3rem;
-    max-width: 1100px;
-    margin: 0 auto;
-    width: 100%;
-}
-
-.catalog-toolbar {
-    margin-bottom: 1rem;
-}
-
-.catalog-search {
-    width: min(420px, 100%);
-    padding: 0.7rem 0.85rem;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--text);
-    font: inherit;
-}
-
-.catalog-list {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-    gap: 0.75rem;
-}
-
-.catalog-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface);
-    box-shadow: var(--shadow-sm);
-}
-
-.catalog-item-main {
-    min-width: 0;
-}
-
-.catalog-item-main h3 {
-    margin: 0 0 0.25rem;
-    font-size: 1rem;
-}
-
-.catalog-item-main p {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.84rem;
-    overflow-wrap: anywhere;
-}
-
-.catalog-item-meta {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    color: var(--text-muted);
-    font-size: 0.78rem;
-}
-
-.catalog-item-meta span {
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 0.18rem 0.5rem;
-    background: #f8fafc;
-}
-
-.inline-loading {
-    justify-content: flex-start;
-}
-
-.catalog-empty {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 2rem;
-}
-
 /* ── Filter bar ──────────────────────────────────────── */
 
 .filters-bar {
@@ -489,6 +407,19 @@ body {
 .btn-success { background: #dcfce7; color: #16a34a; border-color: #86efac; }
 .btn-success:hover { background: #16a34a; color: #fff; border-color: #16a34a; }
 .btn-success:disabled { background: #dcfce7; color: #16a34a; border-color: #86efac; cursor: not-allowed; opacity: 1; }
+
+.btn-link {
+    background: transparent;
+    color: #2563eb;
+    border: none;
+    padding: 0;
+    text-decoration: none;
+    cursor: pointer;
+    font-size: inherit;
+    font-family: inherit;
+    transition: color 0.15s;
+}
+.btn-link:hover { color: #1d4ed8; text-decoration: underline; }
 
 .btn-sm { padding: 0.35rem 0.875rem; font-size: 0.8rem; }
 
@@ -1059,13 +990,6 @@ body {
 .detail-section p {
     color: var(--text-muted);
     line-height: 1.65;
-}
-
-.detail-tags {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.4rem;
-    margin-top: 0.75rem;
 }
 
 .detail-manual {

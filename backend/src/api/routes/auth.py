@@ -6,7 +6,7 @@ POST /api/auth/logout     - Invalidate session
 POST /api/auth/refresh    - Refresh access token
 """
 import uuid
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from datetime import datetime, timezone
@@ -20,8 +20,6 @@ from ...schemas import (
     UserResponse,
     UserPublicResponse,
     LogoutRequest,
-    ForgotPasswordRequest,
-    ResetPasswordRequest,
 )
 from ...security.password import hash_password, verify_password
 from ...services.session_service import SessionService
@@ -83,7 +81,7 @@ async def register(request: UserRegisterRequest, db: AsyncSession = Depends(get_
     logger.info("User registered", user_id=str(user.id), email=user.email)
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
-    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username, is_maintainer=bool(user.is_maintainer))
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -153,7 +151,7 @@ async def login(request: UserLoginRequest, db: AsyncSession = Depends(get_db)):
     logger.info("User logged in", user_id=str(user.id))
 
     expires_in = int((expires_at - datetime.now(timezone.utc)).total_seconds())
-    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username, is_maintainer=bool(user.is_maintainer))
+    return TokenResponse(token=token, expires_in=expires_in, user_id=user.id, username=user.username)
 
 
 @router.get("/me", response_model=UserPublicResponse)
@@ -266,103 +264,3 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
     return user
 
 
-@router.post("/forgot-password", status_code=status.HTTP_200_OK)
-async def forgot_password(request_body: ForgotPasswordRequest, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
-    """
-    Send a password reset link to the user's email address.
-    Always returns 200 to avoid leaking whether an account exists.
-    """
-    import secrets
-    from datetime import timedelta
-    from ...models import PasswordResetToken
-    from ...services.email_service import EmailService
-
-    identifier = request_body.identifier.strip()
-
-    # Look up user by email or username
-    if "@" in identifier:
-        result = await db.execute(select(User).where(User.email == identifier))
-    else:
-        result = await db.execute(select(User).where(User.username == identifier))
-    user = result.scalar_one_or_none()
-
-    # Always respond 200 — don't reveal whether account exists
-    if not user or not user.is_active:
-        return {"message": "If an account with that identifier exists, a reset link has been sent."}
-
-    # Invalidate any existing unused tokens for this user
-    existing = await db.execute(
-        select(PasswordResetToken).where(
-            PasswordResetToken.user_id == user.id,
-            PasswordResetToken.used_at.is_(None),
-        )
-    )
-    for old_token in existing.scalars().all():
-        old_token.used_at = datetime.now(timezone.utc)
-
-    # Generate a secure token (URL-safe, 48 bytes = 64 hex chars)
-    token_value = secrets.token_urlsafe(48)
-    expires_at = datetime.now(timezone.utc) + timedelta(hours=1)
-
-    reset_token = PasswordResetToken(
-        user_id=user.id,
-        token=token_value,
-        expires_at=expires_at,
-    )
-    db.add(reset_token)
-    await db.commit()
-
-    email_svc = EmailService()
-    # Deliver the email in the background so the request returns immediately
-    # (Outlook COM / SMTP can be slow to send).
-    background_tasks.add_task(
-        email_svc.send_password_reset_email,
-        recipient_email=user.email,
-        reset_token=token_value,
-        username=user.username or user.email,
-    )
-
-    logger.info("Password reset requested", user_id=str(user.id))
-
-    return {"message": "If an account with that identifier exists, a reset link has been sent."}
-
-
-@router.post("/reset-password", status_code=status.HTTP_200_OK)
-async def reset_password(request_body: ResetPasswordRequest, db: AsyncSession = Depends(get_db)):
-    """
-    Reset the user's password using a valid reset token.
-    Token must be unused and not expired.
-    """
-    from ...models import PasswordResetToken
-
-    result = await db.execute(
-        select(PasswordResetToken).where(PasswordResetToken.token == request_body.token)
-    )
-    reset_token = result.scalar_one_or_none()
-
-    if not reset_token:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
-
-    now = datetime.now(timezone.utc)
-    if reset_token.used_at is not None:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has already been used")
-    # SQLite returns naive datetimes; normalize to UTC-aware before comparing
-    expires_at = reset_token.expires_at
-    if expires_at.tzinfo is None:
-        expires_at = expires_at.replace(tzinfo=timezone.utc)
-    if expires_at < now:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has expired")
-
-    # Update the user's password
-    user_result = await db.execute(select(User).where(User.id == reset_token.user_id))
-    user = user_result.scalar_one_or_none()
-    if not user:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired reset token")
-
-    user.password_hash = hash_password(request_body.new_password)
-    user.updated_at = now
-    reset_token.used_at = now
-    await db.commit()
-
-    logger.info("Password reset completed", user_id=str(user.id))
-    return {"message": "Password has been reset successfully. You can now log in with your new password."}

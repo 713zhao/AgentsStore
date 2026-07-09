@@ -159,12 +159,18 @@ class AgentService:
         repository_url: Optional[str] = None,
         license: str = "MIT",
         contributors: Optional[List[str]] = None,
-        attached_files: Optional[List[dict]] = None,
         agent_file_path: Optional[str] = None,
-        skills_file_path: Optional[str] = None,
-        tools_file_path: Optional[str] = None,
+        skills_file_paths: Optional[List[str]] = None,
+        tools_file_paths: Optional[List[str]] = None,
     ) -> Agent:
         """Create a new Agent + initial v1.0.0 AgentVersion."""
+        # Check if an agent with the same name already exists
+        existing = await self.db.execute(
+            select(Agent).where(Agent.name == name, Agent.is_active == True)  # noqa: E712
+        )
+        if existing.scalar_one_or_none():
+            raise ValueError(f"An agent with the name '{name}' already exists. Please choose a different name.")
+        
         slug = _make_slug(name)
         slug = await self._unique_slug(slug)
 
@@ -179,11 +185,14 @@ class AgentService:
             repository_url=repository_url,
             license=license,
             contributors=json.dumps(contributors) if contributors else None,
-            attached_files=json.dumps(attached_files) if attached_files else None,
             is_active=True,
         )
         self.db.add(agent)
         await self.db.flush()  # populate agent.id
+
+        # Store file paths as JSON arrays
+        skills_file_path = json.dumps(skills_file_paths) if skills_file_paths else None
+        tools_file_path = json.dumps(tools_file_paths) if tools_file_paths else None
 
         version = AgentVersion(
             id=uuid.uuid4(),
