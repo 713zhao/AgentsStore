@@ -1,0 +1,727 @@
+"""Git-backed catalog sync and upload service."""
+import asyncio
+import json
+import os
+import re
+import shutil
+import subprocess
+import uuid
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import Iterable, List, Optional
+
+from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..config import settings
+from ..models import Agent, AgentVersion, CatalogItem, User
+from .llm_service import LLMService, fallback_catalog_analysis
+
+
+CATALOG_KINDS = {"agents", "skills", "scripts", "mcp-servers", "hooks"}
+
+
+@dataclass(frozen=True)
+class CatalogDefinition:
+    kind: str
+    folder: str
+    mode: str
+
+
+CATALOG_DEFINITIONS = {
+    "agents": CatalogDefinition("agents", "agents", "files"),
+    "skills": CatalogDefinition("skills", "skills", "directories"),
+    "scripts": CatalogDefinition("scripts", "scripts", "directories"),
+    "mcp-servers": CatalogDefinition("mcp-servers", "mcp-servers", "directories"),
+    "hooks": CatalogDefinition("hooks", "hooks", "files"),
+}
+
+
+class GitCatalogService:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.repo_url = settings.git_catalog_repo_url
+        self.repo_path = Path(settings.git_catalog_repo_path).resolve()
+        self.main_branch = settings.git_catalog_main_branch
+        self.catalog_root = settings.git_catalog_root.strip("/")
+        self.branch_prefix = settings.git_catalog_branch_prefix.strip("/")
+
+    async def sync_from_main(self) -> int:
+        """Pull main and mirror catalog entries into the local database."""
+        await asyncio.to_thread(self._ensure_main_checkout)
+
+        seen_paths: set[str] = set()
+        synced = 0
+        for definition in CATALOG_DEFINITIONS.values():
+            for entry_path in self._iter_catalog_paths(definition):
+                rel_path = self._to_git_path(entry_path)
+                seen_paths.add(rel_path)
+                commit_info = await asyncio.to_thread(self._last_commit_info, rel_path)
+                commit_info["authors"] = await asyncio.to_thread(self._all_authors, rel_path)
+                await self._upsert_catalog_item(definition.kind, entry_path, rel_path, commit_info)
+                if definition.kind == "agents":
+                    await self._upsert_agent_from_git(entry_path, rel_path, commit_info)
+                synced += 1
+
+        await self._deactivate_missing_items(seen_paths)
+        await self.db.commit()
+        return synced
+
+    async def list_items(
+        self,
+        kind: str,
+        search: Optional[str] = None,
+        page: int = 1,
+        limit: int = 50,
+    ) -> dict:
+        self._validate_kind(kind)
+        limit = min(limit, 100)
+        offset = (page - 1) * limit
+        query = select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+        if search:
+            term = f"%{search.lower()}%"
+            query = query.where(
+                or_(
+                    func.lower(CatalogItem.name).like(term),
+                    func.lower(CatalogItem.description).like(term),
+                    func.lower(CatalogItem.tags).like(term),
+                    func.lower(CatalogItem.git_path).like(term),
+                    func.lower(CatalogItem.author_name).like(term),
+                )
+            )
+        query = query.order_by(CatalogItem.name.asc())
+        total_result = await self.db.execute(select(func.count()).select_from(query.subquery()))
+        total = total_result.scalar_one()
+        result = await self.db.execute(query.offset(offset).limit(limit))
+        return {"items": list(result.scalars().all()), "total": total, "page": page, "limit": limit}
+
+    async def get_item_detail(self, item_id: uuid.UUID) -> dict:
+        """Return a single catalog item with its file/README content for the detail view."""
+        result = await self.db.execute(
+            select(CatalogItem).where(CatalogItem.id == item_id, CatalogItem.is_active == True)  # noqa: E712
+        )
+        item = result.scalar_one_or_none()
+        if item is None:
+            raise FileNotFoundError(str(item_id))
+
+        content = ""
+        try:
+            path = await asyncio.to_thread(self.resolve_catalog_path, item.git_path)
+            content = await asyncio.to_thread(self._read_preview, path)
+        except (RuntimeError, FileNotFoundError):
+            content = ""
+
+        try:
+            tags = json.loads(item.tags) if item.tags else []
+        except (json.JSONDecodeError, ValueError, TypeError):
+            tags = []
+
+        contributors = []
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            contributors = meta.get("contributors") or []
+        except (json.JSONDecodeError, ValueError, TypeError):
+            meta = {}
+            contributors = []
+
+        category = meta.get("category") if isinstance(meta, dict) else None
+        if not category and item.kind == "agents":
+            try:
+                agent_result = await self.db.execute(
+                    select(Agent).where(Agent.source_git_path == item.git_path)
+                )
+                linked_agent = agent_result.scalar_one_or_none()
+                if linked_agent and linked_agent.category:
+                    category = linked_agent.category
+            except Exception:  # noqa: BLE001 - category is best-effort
+                category = category
+
+        return {
+            "id": str(item.id),
+            "kind": item.kind,
+            "name": item.name,
+            "slug": item.slug,
+            "description": item.description or "",
+            "category": category or "",
+            "tags": tags if isinstance(tags, list) else [],
+            "git_path": item.git_path,
+            "author_name": item.author_name,
+            "author_email": item.author_email,
+            "contributors": contributors if isinstance(contributors, list) else [],
+            "like_count": item.like_count or 0,
+            "comment_count": item.comment_count or 0,
+            "content": content,
+            "last_commit_at": item.last_commit_at.isoformat() if item.last_commit_at else None,
+        }
+
+    async def upload_files(
+        self,
+        kind: str,
+        username: str,
+        email: Optional[str],
+        files: List[UploadFile],
+        item_name: Optional[str] = None,
+    ) -> dict:
+        self._validate_kind(kind)
+        if not files:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one file is required")
+
+        safe_username = self._safe_branch_part(username)
+        branch_name = f"{self.branch_prefix}/{safe_username}"
+        saved_paths = await asyncio.to_thread(
+            self._write_uploads_to_branch,
+            branch_name,
+            kind,
+            item_name,
+            files,
+            username,
+            email,
+        )
+        return {"branch": branch_name, "paths": saved_paths}
+
+    async def edit_item_on_main(
+        self,
+        item: CatalogItem,
+        name: Optional[str],
+        description: Optional[str],
+        content: Optional[str],
+        author_name: str,
+        author_email: Optional[str],
+        category: Optional[str] = None,
+        contributors: Optional[List[str]] = None,
+    ) -> dict:
+        """Admin edit: update DB fields and (optionally) commit new file content to main."""
+        if name and name.strip():
+            item.name = name.strip()
+            item.slug = self._slug(item.name)
+        if description is not None:
+            item.description = description.strip() or None
+
+        # Persist category and contributors inside metadata_json.
+        clean_contributors = None
+        if contributors is not None:
+            clean_contributors = [c.strip() for c in contributors if c and c.strip()]
+        if category is not None or clean_contributors is not None:
+            try:
+                meta = json.loads(item.metadata_json) if item.metadata_json else {}
+                if not isinstance(meta, dict):
+                    meta = {}
+            except (json.JSONDecodeError, ValueError, TypeError):
+                meta = {}
+            if category is not None:
+                meta["category"] = category.strip() or None
+            if clean_contributors is not None:
+                meta["contributors"] = [{"name": n} for n in clean_contributors]
+            item.metadata_json = json.dumps(meta)
+
+        if content is not None:
+            await asyncio.to_thread(
+                self._write_item_content_to_main,
+                item.kind,
+                item.git_path,
+                content,
+                author_name,
+                author_email,
+            )
+            item.branch = self.main_branch
+
+        # Keep the linked agent row in sync for agent cards.
+        if item.kind == "agents":
+            result = await self.db.execute(select(Agent).where(Agent.source_git_path == item.git_path))
+            agent = result.scalar_one_or_none()
+            if agent:
+                if name and name.strip():
+                    agent.name = name.strip()
+                if description is not None:
+                    agent.description = description.strip() or agent.description
+                if content is not None:
+                    agent.manual = content
+                if category is not None:
+                    agent.category = category.strip() or None
+                if clean_contributors is not None:
+                    agent.contributors = json.dumps(clean_contributors) if clean_contributors else None
+
+        await self.db.commit()
+        return await self.get_item_detail(item.id)
+
+    async def generate_description(
+        self,
+        item: CatalogItem,
+        save: bool = False,
+    ) -> dict:
+        """Analyze the item's files with the LLM and produce a fresh description + tags."""
+        try:
+            path = await asyncio.to_thread(self.resolve_catalog_path, item.git_path)
+        except (RuntimeError, FileNotFoundError) as exc:
+            raise RuntimeError(f"Could not read item files: {exc}") from exc
+
+        content = await asyncio.to_thread(self._read_item_full_text, path)
+        result = await LLMService().analyze_catalog_item(item.kind, item.name, item.git_path, content)
+        description = (result.get("description") or "").strip()
+        tags = result.get("tags") or []
+
+        if save and description:
+            item.description = description
+            if isinstance(tags, list) and tags:
+                item.tags = json.dumps(tags)
+            if item.kind == "agents":
+                agent_result = await self.db.execute(
+                    select(Agent).where(Agent.source_git_path == item.git_path)
+                )
+                agent = agent_result.scalar_one_or_none()
+                if agent:
+                    agent.description = description
+            await self.db.commit()
+
+        return {"description": description, "tags": tags if isinstance(tags, list) else [], "saved": bool(save and description)}
+
+    def _write_item_content_to_main(
+        self,
+        kind: str,
+        git_path: str,
+        content: str,
+        author_name: str,
+        author_email: Optional[str],
+    ) -> None:
+        self._ensure_main_checkout()
+        self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
+        self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
+
+        target = (self.repo_path / git_path).resolve()
+        if not str(target).startswith(str(self.repo_path)):
+            raise RuntimeError("Refusing to write outside the catalog repository")
+
+        # Directory-mode catalog items store their preview/content in README.md.
+        if target.is_dir():
+            target = target / "README.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+        rel = self._to_git_path(target)
+        self._run_git(["add", rel], cwd=self.repo_path)
+        status_output = self._run_git(["status", "--porcelain", "--", rel], cwd=self.repo_path, capture=True)
+        if status_output.strip():
+            self._run_git(["commit", "-m", f"Update {kind} catalog item: {rel}"], cwd=self.repo_path)
+            self._run_git(["push", "origin", self.main_branch], cwd=self.repo_path)
+
+    def resolve_catalog_path(self, git_path: str) -> Path:
+        """Return the checked-out filesystem path for a catalog git path."""
+        self._ensure_main_checkout()
+        path = (self.repo_path / git_path).resolve()
+        if not str(path).startswith(str(self.repo_path)) or not path.exists():
+            raise FileNotFoundError(git_path)
+        return path
+
+    def _ensure_main_checkout(self) -> None:
+        self.repo_path.parent.mkdir(parents=True, exist_ok=True)
+        already_cloned = (self.repo_path / ".git").exists()
+        if not already_cloned:
+            if self.repo_path.exists() and any(self.repo_path.iterdir()):
+                raise RuntimeError(f"Git catalog path is not an empty git repository: {self.repo_path}")
+            self._run_git(["clone", self.repo_url, str(self.repo_path)], cwd=self.repo_path.parent)
+
+        try:
+            self._run_git(["fetch", "origin"], cwd=self.repo_path)
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+            self._run_git(["pull", "--ff-only", "origin", self.main_branch], cwd=self.repo_path)
+        except RuntimeError:
+            # Network/remote unavailable — fall back to the existing local checkout if present.
+            if not already_cloned:
+                raise
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+
+    def _iter_catalog_paths(self, definition: CatalogDefinition) -> Iterable[Path]:
+        root = self.repo_path / self.catalog_root / definition.folder
+        if not root.exists():
+            return []
+        if definition.mode == "files":
+            return sorted(
+                p for p in root.iterdir()
+                if p.is_file() and not p.name.startswith(".")
+            )
+        directories = sorted(
+            p for p in root.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        )
+        if directories:
+            return directories
+        return sorted(p for p in root.iterdir() if p.is_file() and not p.name.startswith("."))
+
+    async def _upsert_catalog_item(self, kind: str, entry_path: Path, git_path: str, commit_info: dict) -> None:
+        result = await self.db.execute(select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.git_path == git_path))
+        item = result.scalar_one_or_none()
+        if item is None:
+            item = CatalogItem(id=uuid.uuid4(), kind=kind, git_path=git_path, slug=self._slug(entry_path.stem))
+            self.db.add(item)
+
+        item.name = self._display_name(entry_path)
+        item.slug = self._slug(item.name)
+        item.branch = self.main_branch
+        item.author_name = commit_info.get("author_name")
+        item.author_email = commit_info.get("author_email")
+        item.last_commit_sha = commit_info.get("sha")
+        item.last_commit_at = commit_info.get("committed_at")
+        contributors = commit_info.get("authors") or []
+        item.metadata_json = json.dumps({
+            "source": "git",
+            "mode": "directory" if entry_path.is_dir() else "file",
+            "contributors": contributors,
+        })
+        if not item.description or not self._has_tags(item.tags):
+            analysis = await self._analyze_catalog_item(kind, item.name, git_path, entry_path)
+            if not item.description:
+                item.description = analysis.get("description") or item.description
+            if not self._has_tags(item.tags):
+                tags = analysis.get("tags") or []
+                item.tags = json.dumps(tags) if tags else item.tags
+        item.is_active = True
+
+    async def _upsert_agent_from_git(self, entry_path: Path, git_path: str, commit_info: dict) -> None:
+        author = await self._ensure_git_author_user(commit_info)
+        result = await self.db.execute(select(Agent).where(Agent.source_git_path == git_path))
+        agent = result.scalar_one_or_none()
+        content = self._read_preview(entry_path)
+        name = self._display_name(entry_path)
+        description = self._first_meaningful_line(content) or f"Git-backed agent from {git_path}"
+        # Prefer the AI-generated catalog summary (already computed for this git_path in
+        # the same sync pass) so agent cards match the catalog "agents" tab and never
+        # show a name-only / empty description.
+        catalog_result = await self.db.execute(
+            select(CatalogItem).where(CatalogItem.kind == "agents", CatalogItem.git_path == git_path)
+        )
+        catalog_item = catalog_result.scalar_one_or_none()
+        if catalog_item and catalog_item.description:
+            description = catalog_item.description
+        attached_files = [{"name": entry_path.name, "type": "agent", "path": git_path}]
+
+        if agent is None:
+            agent = Agent(
+                id=uuid.uuid4(),
+                name=name,
+                slug=await self._unique_agent_slug(self._slug(name)),
+                author_id=author.id,
+                category="git",
+                repository_url=self.repo_url,
+                license="MIT",
+                source_kind="agents",
+                source_git_path=git_path,
+                is_active=True,
+            )
+            self.db.add(agent)
+            await self.db.flush()
+            self.db.add(AgentVersion(
+                id=uuid.uuid4(),
+                agent_id=agent.id,
+                version_number="1.0.0",
+                agent_file_path=git_path,
+                description=description,
+                manual=content,
+                is_active=True,
+            ))
+
+        agent.name = name
+        agent.description = description
+        agent.manual = content
+        agent.author_id = author.id
+        agent.repository_url = self.repo_url
+        contributor_names = [a.get("name") for a in (commit_info.get("authors") or []) if a.get("name")]
+        if not contributor_names and commit_info.get("author_name"):
+            contributor_names = [commit_info.get("author_name")]
+        agent.contributors = json.dumps(contributor_names) if contributor_names else None
+        agent.attached_files = json.dumps(attached_files)
+        agent.source_kind = "agents"
+        agent.source_git_path = git_path
+        agent.is_active = True
+
+    async def _ensure_git_author_user(self, commit_info: dict) -> User:
+        email = commit_info.get("author_email") or "git-catalog@agents.local"
+        result = await self.db.execute(select(User).where(User.email == email))
+        user = result.scalar_one_or_none()
+        if user:
+            if commit_info.get("author_name") and not user.username:
+                user.username = commit_info["author_name"]
+            return user
+
+        user = User(
+            id=uuid.uuid4(),
+            email=email,
+            password_hash="git-catalog-user",
+            username=commit_info.get("author_name") or email.split("@", 1)[0],
+            is_active=True,
+        )
+        self.db.add(user)
+        await self.db.flush()
+        return user
+
+    async def _deactivate_missing_items(self, seen_paths: set[str]) -> None:
+        result = await self.db.execute(select(CatalogItem).where(CatalogItem.branch == self.main_branch))
+        for item in result.scalars().all():
+            if item.git_path not in seen_paths:
+                item.is_active = False
+
+        agent_result = await self.db.execute(select(Agent).where(Agent.source_kind == "agents"))
+        for agent in agent_result.scalars().all():
+            if agent.source_git_path not in seen_paths:
+                agent.is_active = False
+
+    def _write_uploads_to_branch(
+        self,
+        branch_name: str,
+        kind: str,
+        item_name: Optional[str],
+        files: List[UploadFile],
+        author_name: str,
+        author_email: Optional[str],
+    ) -> List[str]:
+        self._ensure_main_checkout()
+        self._checkout_upload_branch(branch_name)
+        self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
+        self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
+
+        definition = CATALOG_DEFINITIONS[kind]
+        base_dir = self.repo_path / self.catalog_root / definition.folder
+        target_dir = base_dir
+        if definition.mode == "directories":
+            folder_name = self._safe_path_part(item_name or Path(files[0].filename or "item").stem)
+            target_dir = base_dir / folder_name
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        saved_paths = []
+        for upload in files:
+            filename = self._safe_filename(upload.filename or "upload.txt")
+            target = target_dir / filename
+            upload.file.seek(0)
+            with target.open("wb") as fh:
+                shutil.copyfileobj(upload.file, fh)
+            saved_paths.append(self._to_git_path(target))
+
+        self._run_git(["add", *saved_paths], cwd=self.repo_path)
+        status_output = self._run_git(["status", "--porcelain", "--", *saved_paths], cwd=self.repo_path, capture=True)
+        if status_output.strip():
+            self._run_git(["commit", "-m", f"Add {kind} catalog item"], cwd=self.repo_path)
+            self._run_git(["push", "-u", "origin", branch_name], cwd=self.repo_path)
+
+        return saved_paths
+
+    def _checkout_upload_branch(self, branch_name: str) -> None:
+        if self._git_ref_exists(branch_name):
+            self._run_git(["checkout", branch_name], cwd=self.repo_path)
+            return
+        remote_branch = f"origin/{branch_name}"
+        if self._git_ref_exists(remote_branch):
+            self._run_git(["checkout", "-B", branch_name, remote_branch], cwd=self.repo_path)
+            return
+        self._run_git(["checkout", "-B", branch_name, f"origin/{self.main_branch}"], cwd=self.repo_path)
+
+    def _git_ref_exists(self, ref: str) -> bool:
+        result = subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", ref],
+            cwd=str(self.repo_path),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        return result.returncode == 0
+
+    def _last_commit_info(self, git_path: str) -> dict:
+        output = self._run_git(
+            ["log", "-1", "--format=%an%x1f%ae%x1f%H%x1f%cI", "--", git_path],
+            cwd=self.repo_path,
+            capture=True,
+        ).strip()
+        if not output:
+            return {}
+        author_name, author_email, sha, committed_at = (output.split("\x1f") + [None] * 4)[:4]
+        return {
+            "author_name": author_name or None,
+            "author_email": author_email or None,
+            "sha": sha or None,
+            "committed_at": self._parse_datetime(committed_at),
+        }
+
+    def _all_authors(self, git_path: str) -> List[dict]:
+        """Return every distinct author across the full commit history of a path.
+
+        Walks all commits that touched ``git_path`` (a file or directory) and
+        collects unique authors, preserving order from most-recent to oldest.
+        """
+        output = self._run_git(
+            ["log", "--format=%an%x1f%ae", "--", git_path],
+            cwd=self.repo_path,
+            capture=True,
+        )
+        seen: dict[str, dict] = {}
+        order: List[str] = []
+        for line in output.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            name, _, email = line.partition("\x1f")
+            name = name.strip()
+            email = email.strip()
+            key = (email or name).lower()
+            if not key or key in seen:
+                continue
+            seen[key] = {"name": name or None, "email": email or None}
+            order.append(key)
+        return [seen[k] for k in order]
+
+    def _run_git(self, args: List[str], cwd: Path, capture: bool = False) -> str:
+        env = os.environ.copy()
+        env.setdefault("GIT_TERMINAL_PROMPT", "0")
+        result = subprocess.run(
+            ["git", *args],
+            cwd=str(cwd),
+            env=env,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            detail = result.stderr.strip() or result.stdout.strip() or "git command failed"
+            raise RuntimeError(detail)
+        return result.stdout if capture else ""
+
+    def _to_git_path(self, path: Path) -> str:
+        return path.resolve().relative_to(self.repo_path).as_posix()
+
+    def _display_name(self, path: Path) -> str:
+        if path.is_dir():
+            return path.name
+        name = path.name
+        for suffix in (".agent.md", ".instructions.md", ".prompt.md", ".md"):
+            if name.endswith(suffix):
+                return name[: -len(suffix)]
+        return path.stem
+
+    def _read_preview(self, path: Path) -> str:
+        if path.is_dir():
+            readme = path / "README.md"
+            if readme.exists():
+                return readme.read_text(encoding="utf-8", errors="replace")
+            return f"# {path.name}\n"
+        return path.read_text(encoding="utf-8", errors="replace")
+
+    def _read_catalog_summary(self, path: Path) -> str:
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")[:12000]
+        chunks = []
+        for readme_name in ("README.md", "README.txt", "SKILL.md"):
+            readme = path / readme_name
+            if readme.exists() and readme.is_file():
+                chunks.append(readme.read_text(encoding="utf-8", errors="replace")[:8000])
+                break
+        files = [child.relative_to(path).as_posix() for child in path.rglob("*") if child.is_file()]
+        if files:
+            chunks.append("Files:\n" + "\n".join(f"- {name}" for name in files[:80]))
+        return "\n\n".join(chunks) or f"Catalog item folder: {path.name}"
+
+    def _read_item_full_text(self, path: Path) -> str:
+        """Read the full text of an item for AI analysis.
+
+        For single-file items returns the file. For directory items concatenates the
+        README/SKILL doc plus the contents of the contained text/script files (bounded).
+        """
+        MAX_TOTAL = 16000
+        TEXT_SUFFIXES = {
+            ".md", ".txt", ".py", ".sh", ".bat", ".ps1", ".js", ".ts", ".json",
+            ".yaml", ".yml", ".toml", ".cfg", ".ini", ".rst", "",
+        }
+        if path.is_file():
+            return path.read_text(encoding="utf-8", errors="replace")[:MAX_TOTAL]
+
+        ordered: List[Path] = []
+        for readme_name in ("README.md", "SKILL.md", "README.txt"):
+            candidate = path / readme_name
+            if candidate.exists() and candidate.is_file():
+                ordered.append(candidate)
+        for child in sorted(path.rglob("*")):
+            if (
+                child.is_file()
+                and child not in ordered
+                and not child.name.startswith(".")
+                and child.suffix.lower() in TEXT_SUFFIXES
+            ):
+                ordered.append(child)
+
+        parts: List[str] = []
+        total = 0
+        for f in ordered:
+            try:
+                text = f.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            rel = f.relative_to(path).as_posix()
+            block = f"### File: {rel}\n{text}\n"
+            if total + len(block) > MAX_TOTAL:
+                block = block[: max(0, MAX_TOTAL - total)]
+            if not block:
+                break
+            parts.append(block)
+            total += len(block)
+            if total >= MAX_TOTAL:
+                break
+        return "\n".join(parts) or f"# {path.name}\n"
+
+    async def _analyze_catalog_item(self, kind: str, name: str, git_path: str, entry_path: Path) -> dict:
+        content = await asyncio.to_thread(self._read_catalog_summary, entry_path)
+        try:
+            return await LLMService().analyze_catalog_item(kind, name, git_path, content)
+        except Exception:
+            return fallback_catalog_analysis(kind, name, git_path, content)
+
+    def _first_meaningful_line(self, content: str) -> Optional[str]:
+        for line in content.splitlines():
+            clean = line.strip().lstrip("#").strip()
+            if clean and not clean.startswith("---"):
+                return clean[:500]
+        return None
+
+    def _has_tags(self, raw_tags: Optional[str]) -> bool:
+        if not raw_tags:
+            return False
+        try:
+            parsed = json.loads(raw_tags)
+            return isinstance(parsed, list) and any(str(tag).strip() for tag in parsed)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return False
+
+    async def _unique_agent_slug(self, base_slug: str) -> str:
+        slug = base_slug or "agent"
+        counter = 1
+        while True:
+            result = await self.db.execute(select(Agent).where(Agent.slug == slug))
+            if result.scalar_one_or_none() is None:
+                return slug
+            slug = f"{base_slug}-{counter}"
+            counter += 1
+
+    def _validate_kind(self, kind: str) -> None:
+        if kind not in CATALOG_KINDS:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+
+    def _slug(self, value: str) -> str:
+        slug = re.sub(r"[^a-zA-Z0-9]+", "-", value.lower()).strip("-")
+        return slug or "item"
+
+    def _safe_branch_part(self, value: str) -> str:
+        safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip()).strip(".-")
+        return safe or "user"
+
+    def _safe_path_part(self, value: str) -> str:
+        return self._safe_branch_part(value)
+
+    def _safe_filename(self, value: str) -> str:
+        name = PurePosixPath(value.replace("\\", "/")).name
+        return self._safe_path_part(name) or "upload.txt"
+
+    def _parse_datetime(self, value: Optional[str]) -> Optional[datetime]:
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
