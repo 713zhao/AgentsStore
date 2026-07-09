@@ -375,8 +375,6 @@ function renderCatalogItem(item) {
     const comments = Number(item.comment_count) || 0;
     const id = escapeHtml(item.id);
     const name = escapeHtml(item.name || 'Unnamed item');
-    const itemIdArg = escapeHtml(JSON.stringify(item.id || ''));
-    const itemNameArg = escapeHtml(JSON.stringify(item.name || 'Unnamed item'));
     const kind = escapeHtml(item.kind || 'catalog');
     const version = escapeHtml(item.version || 'v01.01.01');
     const maturityTier = item.maturity_tier || 'personal';
@@ -395,10 +393,10 @@ function renderCatalogItem(item) {
     <div class="agent-card-footer">
         <div class="card-stats">
             <button class="like-btn" data-id="${id}" data-liked="false" onclick="event.stopPropagation(); toggleCatalogLikeOnCard('${id}', this)" aria-label="${likes} likes">♡ ${likes}</button>
-            <button class="comment-count-btn" onclick="event.stopPropagation(); openCatalogCommentsModal(${itemIdArg}, ${itemNameArg})" aria-label="${comments} comments">💬 ${comments}</button>
+            <button class="comment-count-btn" onclick="event.stopPropagation(); openCatalogCommentsModal('${id}', '${name}')" aria-label="${comments} comments">💬 ${comments}</button>
         </div>
         <div class="card-actions">
-            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); installCatalogItem(${itemIdArg}, ${itemNameArg})">Install</button>
+            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); installCatalogItem('${id}', '${name}')">Install</button>
         </div>
     </div>
 </article>`;
