@@ -73,6 +73,8 @@
         const description = _esc(agent.description || 'No description provided.');
         const category = _esc(agent.category || '');
         const version = _esc(agent.current_version || 'v01.01.01');
+        const maturityTier = _esc(agent.maturity_tier || 'personal');
+        const maturityStatus = _esc(agent.maturity_status || 'new');
         const likes = Number(agent.like_count) || 0;
         const comments = Number(agent.comment_count) || 0;
         const id = _esc(agent.id || '');
@@ -118,6 +120,10 @@
             <div class="category-version-row">
                 ${category ? `<span class="category badge">${category}</span>` : ''}
                 <span class="category badge version-badge">${version}</span>
+            </div>
+            <div class="maturity-badges-row">
+                <span class="badge maturity-tier badge-${maturityTier}">${maturityTier}</span>
+                <span class="badge maturity-status badge-${maturityStatus}">${maturityStatus}</span>
             </div>
             <h3 class="agent-card-name">${name}</h3>
             ${contributorDisplay ? `<p class="agent-card-author">by ${contributorDisplay}</p>` : ''}

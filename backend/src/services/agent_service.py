@@ -125,6 +125,7 @@ class AgentService:
                 # Force-set the author to prevent lazy loading later
                 object.__setattr__(a, 'author', authors_by_id.get(a.author_id))
                 object.__setattr__(a, 'current_version', latest_versions.get(a.id, 'v01.01.01'))
+                _apply_agent_maturity(a)
 
         return {
             "agents": agents,
@@ -154,6 +155,7 @@ class AgentService:
                 object.__setattr__(agent, 'current_version', latest.version_number)
             else:
                 object.__setattr__(agent, 'current_version', 'v01.01.01')
+            _apply_agent_maturity(agent)
         return agent
 
     async def get_agent_by_slug(self, slug: str) -> Optional[Agent]:
@@ -170,6 +172,7 @@ class AgentService:
                 object.__setattr__(agent, 'current_version', latest.version_number)
             else:
                 object.__setattr__(agent, 'current_version', 'v01.01.01')
+            _apply_agent_maturity(agent)
         return agent
 
     async def create_agent(
@@ -187,6 +190,8 @@ class AgentService:
         skills_file_path: Optional[str] = None,
         tools_file_path: Optional[str] = None,
         initial_version: str = "v01.01.01",
+        source_branch: Optional[str] = None,
+        maturity_status: Optional[str] = None,
     ) -> Agent:
         """Create a new Agent + initial AgentVersion."""
         slug = _make_slug(name)
@@ -204,6 +209,8 @@ class AgentService:
             license=license,
             contributors=json.dumps(contributors) if contributors else None,
             attached_files=json.dumps(attached_files) if attached_files else None,
+            source_branch=source_branch,
+            maturity_status=_normalize_maturity_status(maturity_status or _default_maturity_status_for_branch(source_branch)),
             is_active=True,
         )
         self.db.add(agent)
@@ -223,6 +230,7 @@ class AgentService:
         self.db.add(version)
         await self.db.commit()
         await self.db.refresh(agent)
+        _apply_agent_maturity(agent)
         return agent
 
     async def update_agent(
@@ -236,10 +244,12 @@ class AgentService:
         contributors: Optional[List[str]] = None,
         attached_files: Optional[List[dict]] = None,
         source_git_path: Optional[str] = None,
+        source_branch: Optional[str] = None,
         agent_file_path: Optional[str] = None,
         skills_file_path: Optional[str] = None,
         tools_file_path: Optional[str] = None,
         version_number: Optional[str] = None,
+        maturity_status: Optional[str] = None,
     ) -> Optional[Agent]:
         """
         Update agent metadata fields.
@@ -267,6 +277,10 @@ class AgentService:
         if source_git_path is not None:
             agent.source_kind = "agents"
             agent.source_git_path = source_git_path
+        if source_branch is not None:
+            agent.source_branch = source_branch
+        if maturity_status is not None:
+            agent.maturity_status = _normalize_maturity_status(maturity_status)
 
         if agent_file_path is not None:
             new_version_number = _normalize_version_string(version_number) if version_number else await self._next_version(agent_id)
@@ -285,6 +299,7 @@ class AgentService:
 
         await self.db.commit()
         await self.db.refresh(agent)
+        _apply_agent_maturity(agent)
         return agent
 
     async def delete_agent(self, agent_id: uuid.UUID) -> bool:
@@ -391,3 +406,23 @@ def _format_version(major: int, minor: int, patch: int) -> str:
 def _normalize_version_string(value: Optional[str]) -> str:
     major, minor, patch = _parse_version_triplet(value)
     return _format_version(major, minor, patch)
+
+
+def _normalize_maturity_status(value: Optional[str]) -> str:
+    candidate = str(value or "").strip().lower()
+    return candidate if candidate in {"new", "trial", "ready"} else "new"
+
+
+def _default_maturity_status_for_branch(branch: Optional[str]) -> str:
+    return "ready" if branch == "main" else "new"
+
+
+def _maturity_tier_from_branch(branch: Optional[str]) -> str:
+    return "certified" if branch == "main" else "personal"
+
+
+def _apply_agent_maturity(agent) -> None:
+    branch = getattr(agent, "source_branch", None)
+    status = _normalize_maturity_status(getattr(agent, "maturity_status", None) or _default_maturity_status_for_branch(branch))
+    object.__setattr__(agent, "maturity_status", status)
+    object.__setattr__(agent, "maturity_tier", _maturity_tier_from_branch(branch))

@@ -102,6 +102,7 @@ class GitCatalogService:
                 tags = json.loads(item.tags) if item.tags else []
             except (json.JSONDecodeError, ValueError, TypeError):
                 tags = []
+            meta = self._catalog_metadata(item)
             payload_items.append({
                 "id": item.id,
                 "kind": item.kind,
@@ -114,6 +115,8 @@ class GitCatalogService:
                 "author_name": item.author_name,
                 "author_email": item.author_email,
                 "version": await self._resolve_item_version(item),
+                "maturity_tier": self._catalog_maturity_tier(item.branch),
+                "maturity_status": self._catalog_maturity_status(item, meta),
                 "last_commit_sha": item.last_commit_sha,
                 "last_commit_at": item.last_commit_at,
                 "like_count": item.like_count or 0,
@@ -145,13 +148,8 @@ class GitCatalogService:
         except (json.JSONDecodeError, ValueError, TypeError):
             tags = []
 
-        contributors = []
-        try:
-            meta = json.loads(item.metadata_json) if item.metadata_json else {}
-            contributors = meta.get("contributors") or []
-        except (json.JSONDecodeError, ValueError, TypeError):
-            meta = {}
-            contributors = []
+        meta = self._catalog_metadata(item)
+        contributors = meta.get("contributors") or []
 
         category = meta.get("category") if isinstance(meta, dict) else None
         if not category and item.kind == "agents":
@@ -178,10 +176,13 @@ class GitCatalogService:
             "category": category or "",
             "tags": tags if isinstance(tags, list) else [],
             "git_path": item.git_path,
+            "branch": item.branch,
             "author_name": item.author_name,
             "author_email": item.author_email,
             "contributors": contributors if isinstance(contributors, list) else [],
             "version": version,
+            "maturity_tier": self._catalog_maturity_tier(item.branch),
+            "maturity_status": self._catalog_maturity_status(item, meta),
             "like_count": item.like_count or 0,
             "comment_count": item.comment_count or 0,
             "content": content,
@@ -223,41 +224,39 @@ class GitCatalogService:
         author_email: Optional[str],
         category: Optional[str] = None,
         contributors: Optional[List[str]] = None,
+        maturity_status: Optional[str] = None,
     ) -> dict:
-        """Admin edit: update DB fields and (optionally) commit new file content to main."""
+        """Update item metadata and optionally commit content to the item's branch."""
         if name and name.strip():
             item.name = name.strip()
             item.slug = self._slug(item.name)
         if description is not None:
             item.description = description.strip() or None
 
-        # Persist category and contributors inside metadata_json.
+        # Persist category, contributors, and maturity status inside metadata_json.
         clean_contributors = None
         if contributors is not None:
             clean_contributors = [c.strip() for c in contributors if c and c.strip()]
-        if category is not None or clean_contributors is not None:
-            try:
-                meta = json.loads(item.metadata_json) if item.metadata_json else {}
-                if not isinstance(meta, dict):
-                    meta = {}
-            except (json.JSONDecodeError, ValueError, TypeError):
-                meta = {}
+        if category is not None or clean_contributors is not None or maturity_status is not None:
+            meta = self._catalog_metadata(item)
             if category is not None:
                 meta["category"] = category.strip() or None
             if clean_contributors is not None:
                 meta["contributors"] = [{"name": n} for n in clean_contributors]
+            if maturity_status is not None:
+                meta["maturity_status"] = self._normalize_maturity_status(maturity_status)
             item.metadata_json = json.dumps(meta)
 
         if content is not None:
             await asyncio.to_thread(
-                self._write_item_content_to_main,
+                self._write_item_content_to_branch,
                 item.kind,
                 item.git_path,
                 content,
                 author_name,
                 author_email,
+                item.branch or self.main_branch,
             )
-            item.branch = self.main_branch
 
         # Keep the linked agent row in sync for agent cards.
         if item.kind == "agents":
@@ -274,6 +273,9 @@ class GitCatalogService:
                     agent.category = category.strip() or None
                 if clean_contributors is not None:
                     agent.contributors = json.dumps(clean_contributors) if clean_contributors else None
+                agent.source_branch = item.branch or self.main_branch
+                if maturity_status is not None:
+                    agent.maturity_status = self._normalize_maturity_status(maturity_status)
 
         await self.db.commit()
         return await self.get_item_detail(item.id)
@@ -309,16 +311,20 @@ class GitCatalogService:
 
         return {"description": description, "tags": tags if isinstance(tags, list) else [], "saved": bool(save and description)}
 
-    def _write_item_content_to_main(
+    def _write_item_content_to_branch(
         self,
         kind: str,
         git_path: str,
         content: str,
         author_name: str,
         author_email: Optional[str],
+        branch_name: str,
     ) -> None:
         self._ensure_main_checkout()
-        self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        if branch_name == self.main_branch:
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        else:
+            self._checkout_upload_branch(branch_name)
         self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
         self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
 
@@ -337,7 +343,7 @@ class GitCatalogService:
         status_output = self._run_git(["status", "--porcelain", "--", rel], cwd=self.repo_path, capture=True)
         if status_output.strip():
             self._run_git(["commit", "-m", f"Update {kind} catalog item: {rel}"], cwd=self.repo_path)
-            self._run_git(["push", "origin", self.main_branch], cwd=self.repo_path)
+            self._run_git(["push", "origin", branch_name], cwd=self.repo_path)
 
     def resolve_catalog_path(self, git_path: str) -> Path:
         """Return the local filesystem path for a catalog git path."""
@@ -398,12 +404,17 @@ class GitCatalogService:
         contributors = commit_info.get("authors") or []
         preview = self._read_preview(entry_path)
         version = self._extract_version_from_text(preview) or "v01.01.01"
-        item.metadata_json = json.dumps({
+        meta = self._catalog_metadata(item)
+        meta.update({
             "source": "git",
             "mode": "directory" if entry_path.is_dir() else "file",
             "contributors": contributors,
             "version": version,
+            "maturity_status": self._normalize_maturity_status(
+                meta.get("maturity_status") or self._default_maturity_status(item.branch)
+            ),
         })
+        item.metadata_json = json.dumps(meta)
         if not item.description or not self._has_tags(item.tags):
             analysis = await self._analyze_catalog_item(kind, item.name, git_path, entry_path)
             if not item.description:
@@ -468,6 +479,8 @@ class GitCatalogService:
         agent.attached_files = json.dumps(attached_files)
         agent.source_kind = "agents"
         agent.source_git_path = git_path
+        agent.source_branch = self.main_branch
+        agent.maturity_status = self._catalog_maturity_status(catalog_item, self._catalog_metadata(catalog_item)) if catalog_item else "ready"
         agent.is_active = True
 
     async def _ensure_git_author_user(self, commit_info: dict) -> User:
@@ -713,6 +726,30 @@ class GitCatalogService:
             if clean and not clean.startswith("---"):
                 return clean[:500]
         return None
+
+    def _catalog_metadata(self, item: Optional[CatalogItem]) -> dict:
+        if item is None:
+            return {}
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            return meta if isinstance(meta, dict) else {}
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return {}
+
+    def _normalize_maturity_status(self, value: Optional[str]) -> str:
+        candidate = str(value or "").strip().lower()
+        return candidate if candidate in {"new", "trial", "ready"} else "new"
+
+    def _default_maturity_status(self, branch: Optional[str]) -> str:
+        return "ready" if branch == self.main_branch else "new"
+
+    def _catalog_maturity_tier(self, branch: Optional[str]) -> str:
+        return "certified" if branch == self.main_branch else "personal"
+
+    def _catalog_maturity_status(self, item: Optional[CatalogItem], meta: Optional[dict] = None) -> str:
+        raw_meta = meta if isinstance(meta, dict) else self._catalog_metadata(item)
+        branch = item.branch if item else None
+        return self._normalize_maturity_status(raw_meta.get("maturity_status") or self._default_maturity_status(branch))
 
     async def _resolve_item_version(self, item: CatalogItem) -> str:
         """Resolve catalog item version from metadata or item content with fallback."""

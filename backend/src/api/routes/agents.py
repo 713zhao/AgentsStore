@@ -724,6 +724,7 @@ async def create_agent(
 
     git_attached_files: List[dict] = []
     git_agent_path: Optional[str] = None
+    git_agent_branch: Optional[str] = None
     git_skills_path: Optional[str] = None
     git_tools_path: Optional[str] = None
     author_username_for_git = str(author_id)
@@ -747,6 +748,7 @@ async def create_agent(
             files=[agent_file],
             item_name=name,
         )
+        git_agent_branch = agent_upload.get("branch")
         git_agent_path = agent_upload["paths"][0] if agent_upload.get("paths") else None
         if git_agent_path:
             git_attached_files.append({"name": agent_file.filename, "type": "agent", "path": git_agent_path})
@@ -846,6 +848,7 @@ async def create_agent(
             contributors=clean_contributors or None,
             attached_files=git_attached_files or None,
             source_git_path=git_agent_path,
+            source_branch=git_agent_branch,
             agent_file_path=git_agent_path or processed["agent_file_path"],
             skills_file_path=git_skills_path or processed["skills_file_path"],
             tools_file_path=git_tools_path,
@@ -875,11 +878,13 @@ async def create_agent(
             skills_file_path=git_skills_path or processed["skills_file_path"],
             tools_file_path=git_tools_path,
             initial_version=current_version,
+            source_branch=git_agent_branch,
         )
 
     if git_agent_path:
         agent.source_kind = "agents"
         agent.source_git_path = git_agent_path
+        agent.source_branch = git_agent_branch
         await db.commit()
 
     return AgentCreateResponse(
@@ -916,6 +921,7 @@ async def update_agent(
             description=update_data.description,
             category=update_data.category,
             repository_url=update_data.repository_url,
+            maturity_status=update_data.maturity_status,
         )
         return updated
 
@@ -938,6 +944,7 @@ async def update_agent(
         description=update_data.description,
         category=update_data.category,
         repository_url=update_data.repository_url,
+        maturity_status=update_data.maturity_status,
     )
     return updated
 

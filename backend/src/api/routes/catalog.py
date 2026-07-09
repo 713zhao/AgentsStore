@@ -1,5 +1,6 @@
 """Git-backed catalog API routes."""
 import io
+import re
 import uuid
 import zipfile
 from typing import List, Optional
@@ -9,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ...config import settings
 from ...database import get_db
 from ...models import Agent, CatalogItem, CatalogItemComment, CatalogItemLike, User
 from ...schemas import CatalogCommentResponse, CatalogListResponse, CatalogUploadResponse, LikeRequest, LikeResponse
@@ -54,6 +56,34 @@ async def _require_admin(request: Request, db: AsyncSession) -> User:
     if not user.is_maintainer:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     return user
+
+
+def _safe_branch_part(value: str) -> str:
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip()).strip(".-")
+    return safe or "user"
+
+
+async def _require_catalog_editor(request: Request, item: CatalogItem, db: AsyncSession) -> User:
+    user = await _get_current_user(request, db)
+    if user.is_maintainer:
+        return user
+
+    branch = (item.branch or "").strip()
+    branch_prefix = settings.git_catalog_branch_prefix.strip("/").lower()
+    branch_owner = branch.split("/", 1)[1].strip().lower() if branch.lower().startswith(f"{branch_prefix}/") and "/" in branch else None
+    user_keys = {
+        _safe_branch_part(user.username or "").lower(),
+        _safe_branch_part((user.email or "").split("@", 1)[0]).lower(),
+        (user.username or "").strip().lower(),
+        (user.email or "").strip().lower(),
+    }
+    author_name = (item.author_name or "").strip().lower()
+    author_email = (item.author_email or "").strip().lower()
+
+    if (branch_owner and branch_owner in user_keys) or author_name in user_keys or author_email in user_keys:
+        return user
+
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to edit this catalog item")
 
 
 async def _get_catalog_item(item_id: uuid.UUID, db: AsyncSession) -> CatalogItem:
@@ -178,24 +208,26 @@ async def edit_catalog_item(
     payload: dict,
     db: AsyncSession = Depends(get_db),
 ):
-    """Admin-only: edit a catalog card and commit the change to the main branch."""
-    user = await _require_admin(request, db)
+    """Edit a catalog card; non-admin authors may update maturity status only."""
     item = await _get_catalog_item(item_id, db)
+    user = await _require_catalog_editor(request, item, db)
     svc = GitCatalogService(db)
     author_name = user.username or user.email.split("@", 1)[0]
     contributors = payload.get("contributors")
     if isinstance(contributors, str):
         contributors = [c.strip() for c in contributors.split(",")]
+    can_edit_content = user.is_maintainer
     try:
         return await svc.edit_item_on_main(
             item,
-            name=payload.get("name"),
-            description=payload.get("description"),
-            content=payload.get("content"),
+            name=payload.get("name") if can_edit_content else None,
+            description=payload.get("description") if can_edit_content else None,
+            content=payload.get("content") if can_edit_content else None,
             author_name=author_name,
             author_email=user.email,
-            category=payload.get("category"),
-            contributors=contributors,
+            category=payload.get("category") if can_edit_content else None,
+            contributors=contributors if can_edit_content else None,
+            maturity_status=payload.get("maturity_status"),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))

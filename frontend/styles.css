@@ -421,6 +421,13 @@ body {
     gap: 0.5rem;
 }
 
+.maturity-badges-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
 .category-version-row .version-badge {
     margin-left: auto;
 }
@@ -435,6 +442,31 @@ body {
     background: rgba(99,102,241,0.1);
     color: var(--accent);
     width: fit-content;
+}
+
+.badge-certified {
+    background: #dff7e8;
+    color: #0f6b3c;
+}
+
+.badge-personal {
+    background: #e7eefc;
+    color: #2349a6;
+}
+
+.badge-new {
+    background: #f5ead5;
+    color: #8a5a00;
+}
+
+.badge-trial {
+    background: #ffe7cc;
+    color: #b85a00;
+}
+
+.badge-ready {
+    background: #d8f3dc;
+    color: #1b6e3a;
 }
 
 .agent-card-name, .agent-name {
@@ -1016,6 +1048,13 @@ body {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+}
+
+.detail-header-badges {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }
 
 .detail-title {

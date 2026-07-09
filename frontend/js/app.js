@@ -379,6 +379,8 @@ function renderCatalogItem(item) {
     const itemNameArg = escapeHtml(JSON.stringify(item.name || 'Unnamed item'));
     const kind = escapeHtml(item.kind || 'catalog');
     const version = escapeHtml(item.version || 'v01.01.01');
+    const maturityTier = item.maturity_tier || 'personal';
+    const maturityStatus = item.maturity_status || 'new';
     const shortDesc = escapeHtml(truncateWords(item.description || 'No description available yet.', 30));
     return `
 <article class="agent-card catalog-card" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
@@ -388,6 +390,7 @@ function renderCatalogItem(item) {
                 <span class="category badge">${kind}</span>
                 ${(item.kind === 'skills' || item.kind === 'scripts') ? `<span class="category badge version-badge">${version}</span>` : ''}
             </div>
+            ${renderMaturityBadges(maturityTier, maturityStatus)}
             <h3 class="agent-card-name">${name}</h3>
             <p class="agent-card-author">by ${escapeHtml(author)}</p>
         </div>
@@ -499,6 +502,43 @@ function _catalogKindLabel(kind) {
         'mcp-servers': 'MCP-server',
         'hooks': 'Hook',
     })[kind] || 'Item';
+}
+
+function getCurrentAuthUser() {
+    if (state.currentUser) return state.currentUser;
+    try {
+        return JSON.parse(localStorage.getItem('auth_user') || sessionStorage.getItem('auth_user') || 'null');
+    } catch (_) {
+        return null;
+    }
+}
+
+function normalizeMaturityStatus(value, fallback = 'new') {
+    const normalized = String(value || '').trim().toLowerCase();
+    return ['new', 'trial', 'ready'].includes(normalized) ? normalized : fallback;
+}
+
+function normalizeMaturityTier(value, fallback = 'personal') {
+    const normalized = String(value || '').trim().toLowerCase();
+    return ['certified', 'personal'].includes(normalized) ? normalized : fallback;
+}
+
+function renderMaturityBadges(tier, status) {
+    const normalizedTier = normalizeMaturityTier(tier);
+    const normalizedStatus = normalizeMaturityStatus(status, normalizedTier === 'certified' ? 'ready' : 'new');
+    return `<div class="maturity-badges-row">
+        <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(normalizedTier)}</span>
+        <span class="badge maturity-status badge-${normalizedStatus}">${escapeHtml(normalizedStatus)}</span>
+    </div>`;
+}
+
+function canEditCatalogItem(item) {
+    const user = getCurrentAuthUser();
+    if (!user) return false;
+    if (user.isAdmin) return true;
+    const branch = String(item?.branch || '').trim().toLowerCase();
+    const username = String(user.username || '').trim().toLowerCase();
+    return !!(branch && username && branch === `personal/${username}`);
 }
 
 // ============================================================
@@ -660,6 +700,7 @@ async function showAgentDetail(agentId) {
             : '';
         const liked = false; // default; we don't have per-user state on load
         const likes = Number(a.like_count) || 0;
+        const maturityBadges = renderMaturityBadges(a.maturity_tier || 'personal', a.maturity_status || 'new');
         const adminEditBtn = isAdminUser()
             ? `<button class="btn btn-sm btn-secondary" onclick="openCatalogEditForAgent('${_e(a.id)}')">✏️ Edit</button>
       <button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateFromAgent('${_e(a.id)}')" title="Analyze files and regenerate the description">🤖 AI Gen</button>`
@@ -670,7 +711,11 @@ async function showAgentDetail(agentId) {
   <div class="detail-header">
     <div class="detail-header-main">
       <h1 class="detail-title">${_e(a.name || '')}</h1>
-      ${a.category ? `<span class="category badge">${_e(a.category)}</span>` : ''}
+            <div class="detail-header-badges">
+                ${a.category ? `<span class="category badge">${_e(a.category)}</span>` : ''}
+                <span class="badge version-badge">${_e(a.current_version || 'v01.01.01')}</span>
+            </div>
+            ${maturityBadges}
     </div>
     <div class="detail-header-actions">
       <button class="btn btn-primary" onclick="installAgent('${_e(a.id)}', '${_e(a.name)}')">Install</button>
@@ -684,6 +729,7 @@ async function showAgentDetail(agentId) {
   <div class="detail-meta">
     ${contributors ? `<span class="detail-meta-item">👤 ${contributors}</span>` : ''}
     ${a.category ? `<span class="detail-meta-item">🏷 ${_e(a.category)}</span>` : ''}
+        <span class="detail-meta-item">🚦 ${_e(normalizeMaturityTier(a.maturity_tier || 'personal'))} · ${_e(normalizeMaturityStatus(a.maturity_status || 'new'))}</span>
     ${a.license ? `<span class="detail-meta-item">📄 ${_e(a.license)}</span>` : ''}
   </div>
 
@@ -762,9 +808,13 @@ async function showCatalogDetail(itemId) {
         const contributorsHtml = contributorsList.length
             ? `<span class="detail-meta-item">👥 ${_e(contributorsList.join(', '))}</span>`
             : '';
-        const adminEditBtn = isAdminUser()
-            ? `<button class="btn btn-sm btn-secondary" onclick='openCatalogEdit(${idArg})'>✏️ Edit</button>
-      <button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick='aiGenerateFromDetail(${idArg})' title="Analyze files and regenerate the description">🤖 AI Gen</button>`
+        const canEdit = canEditCatalogItem(item);
+        const maturityBadges = renderMaturityBadges(item.maturity_tier || 'personal', item.maturity_status || 'new');
+        const editBtn = canEdit
+            ? `<button class="btn btn-sm btn-secondary" onclick='openCatalogEdit(${idArg})'>✏️ Edit</button>`
+            : '';
+        const aiBtn = isAdminUser()
+            ? `<button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick='aiGenerateFromDetail(${idArg})' title="Analyze files and regenerate the description">🤖 AI Gen</button>`
             : '';
 
         container.innerHTML = `
@@ -772,14 +822,19 @@ async function showCatalogDetail(itemId) {
   <div class="detail-header">
     <div class="detail-header-main">
       <h1 class="detail-title">${_e(item.name || '')}</h1>
-      <span class="category badge">${_e(item.kind || 'catalog')}</span>
+            <div class="detail-header-badges">
+                <span class="category badge">${_e(item.kind || 'catalog')}</span>
+                <span class="badge version-badge">${_e(item.version || 'v01.01.01')}</span>
+            </div>
+            ${maturityBadges}
     </div>
     <div class="detail-header-actions">
       <button class="btn btn-primary" onclick='installCatalogItem(${idArg}, ${nameArg})'>Install</button>
       <button id="spaLikeBtn" class="like-btn" data-id="${_e(item.id)}" data-liked="false"
         onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
       <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>
-      ${adminEditBtn}
+            ${editBtn}
+            ${aiBtn}
     </div>
   </div>
 
@@ -787,6 +842,7 @@ async function showCatalogDetail(itemId) {
     <span class="detail-meta-item">👤 ${_e(author)}</span>
     ${contributorsHtml}
     ${item.category ? `<span class="detail-meta-item">🏷 ${_e(item.category)}</span>` : ''}
+        <span class="detail-meta-item">🚦 ${_e(normalizeMaturityTier(item.maturity_tier || 'personal'))} · ${_e(normalizeMaturityStatus(item.maturity_status || 'new'))}</span>
     <span class="detail-meta-item">📦 ${_e(item.kind || 'catalog')}</span>
     ${item.git_path ? `<span class="detail-meta-item">📁 ${_e(item.git_path)}</span>` : ''}
   </div>
@@ -825,7 +881,6 @@ let _editingCatalogItem = null;
 
 /** Open the admin edit modal for a catalog item, prefilled from its detail. */
 async function openCatalogEdit(itemId) {
-    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
     try {
         const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
         const headers = { 'Content-Type': 'application/json' };
@@ -865,6 +920,7 @@ function _showCatalogEditModal(item) {
     _editingCatalogItem = item;
     const modal = document.getElementById('catalogEditModal');
     if (!modal) { showNotification('Editor UI is unavailable.', 'error'); return; }
+    const adminMode = isAdminUser();
     document.getElementById('catalogEditName').value = item.name || '';
     document.getElementById('catalogEditDescription').value = item.description || '';
     document.getElementById('catalogEditContent').value = item.content || '';
@@ -872,8 +928,18 @@ function _showCatalogEditModal(item) {
     if (catEl) catEl.value = item.category || '';
     const authEl = document.getElementById('catalogEditAuthors');
     if (authEl) authEl.value = _contributorsToText(item.contributors);
+    const maturityEl = document.getElementById('catalogEditMaturityStatus');
+    if (maturityEl) maturityEl.value = normalizeMaturityStatus(item.maturity_status, item.maturity_tier === 'certified' ? 'ready' : 'new');
     const meta = document.getElementById('catalogEditMeta');
-    if (meta) meta.textContent = `${item.kind || 'catalog'} · main branch${item.git_path ? ' · ' + item.git_path : ''}`;
+    if (meta) meta.textContent = `${item.kind || 'catalog'} · ${item.branch || 'main'}${item.git_path ? ' · ' + item.git_path : ''}`;
+    ['catalogEditName', 'catalogEditDescription', 'catalogEditContent', 'catalogEditCategory', 'catalogEditAuthors'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !adminMode;
+    });
+    const aiBtn = document.getElementById('catalogEditAiBtn');
+    if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
+    const saveBtn = document.getElementById('catalogEditSaveBtn');
+    if (saveBtn) saveBtn.textContent = adminMode ? 'Save to branch' : 'Save status';
     modal.style.display = 'flex';
 }
 
@@ -902,6 +968,7 @@ async function submitCatalogEdit(evt) {
     const content = document.getElementById('catalogEditContent').value;
     const category = (document.getElementById('catalogEditCategory') || {}).value || '';
     const authorsRaw = (document.getElementById('catalogEditAuthors') || {}).value || '';
+    const maturityStatus = (document.getElementById('catalogEditMaturityStatus') || {}).value || 'new';
     const contributors = authorsRaw.split(',').map(s => s.trim()).filter(Boolean);
     const saveBtn = document.getElementById('catalogEditSaveBtn');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
@@ -910,7 +977,7 @@ async function submitCatalogEdit(evt) {
         const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ name, description, content, category: category.trim(), contributors }),
+            body: JSON.stringify({ name, description, content, category: category.trim(), contributors, maturity_status: maturityStatus }),
         });
         if (!r.ok) {
             let msg = 'Save failed.';
@@ -920,14 +987,14 @@ async function submitCatalogEdit(evt) {
         }
         const updated = await r.json();
         closeCatalogEditModal();
-        showNotification('Saved and committed to main branch.', 'success');
+        showNotification('Saved successfully.', 'success');
         // Refresh the detail view
         if (updated && updated.id) showCatalogDetail(updated.id);
     } catch (err) {
         console.error('submitCatalogEdit failed:', err);
         showNotification('Save failed: ' + err.message, 'error');
     } finally {
-        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save to main'; }
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isAdminUser() ? 'Save to branch' : 'Save status'; }
     }
 }
 
@@ -1243,6 +1310,7 @@ async function editAgent(agentId) {
         document.getElementById('editAgentDescription').value = agent.description || '';
         document.getElementById('editAgentCategory').value = agent.category || '';
         document.getElementById('editAgentRepo').value = agent.repository_url || '';
+        document.getElementById('editAgentMaturityStatus').value = normalizeMaturityStatus(agent.maturity_status, agent.maturity_tier === 'certified' ? 'ready' : 'new');
 
         const modal = document.getElementById('editAgentModal');
         modal.style.display = 'flex';
@@ -1263,6 +1331,7 @@ async function submitEditAgent(event) {
         description: document.getElementById('editAgentDescription').value.trim() || null,
         category: document.getElementById('editAgentCategory').value || null,
         repository_url: document.getElementById('editAgentRepo').value.trim() || null,
+        maturity_status: document.getElementById('editAgentMaturityStatus').value || 'new',
     };
     try {
         const token = localStorage.getItem('auth_token');

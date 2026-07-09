@@ -120,6 +120,7 @@ class AgentUpdateRequest(BaseModel):
     description: Optional[str] = None
     category: Optional[str] = Field(default=None, max_length=100)
     repository_url: Optional[str] = Field(default=None, max_length=500)
+    maturity_status: Optional[str] = Field(default=None, pattern="^(new|trial|ready)$")
 
 
 class AgentVersionResponse(BaseModel):
@@ -144,6 +145,8 @@ class AgentResponse(BaseModel):
     contributors: List[str] = []
     attached_files: List[dict] = []
     current_version: Optional[str] = None
+    maturity_tier: Optional[str] = None
+    maturity_status: Optional[str] = None
     like_count: int
     comment_count: int = 0
     is_active: bool
@@ -218,6 +221,8 @@ class CatalogItemResponse(BaseModel):
     author_name: Optional[str] = None
     author_email: Optional[str] = None
     version: Optional[str] = None
+    maturity_tier: Optional[str] = None
+    maturity_status: Optional[str] = None
     last_commit_sha: Optional[str] = None
     last_commit_at: Optional[datetime] = None
     like_count: int = 0

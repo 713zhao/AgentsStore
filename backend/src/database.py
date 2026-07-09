@@ -82,8 +82,14 @@ async def create_tables():
                 await conn.execute(text("ALTER TABLE agents ADD COLUMN source_kind VARCHAR(50)"))
             if "source_git_path" not in existing:
                 await conn.execute(text("ALTER TABLE agents ADD COLUMN source_git_path VARCHAR(500)"))
+            if "source_branch" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN source_branch VARCHAR(255)"))
+            if "maturity_status" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN maturity_status VARCHAR(50) DEFAULT 'new'"))
             await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_kind ON agents(source_kind)"))
             await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_git_path ON agents(source_git_path)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_branch ON agents(source_branch)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_maturity_status ON agents(maturity_status)"))
             catalog_columns = await conn.execute(text("PRAGMA table_info(catalog_items)"))
             existing_catalog = {row[1] for row in catalog_columns.fetchall()}
             if "description" not in existing_catalog:

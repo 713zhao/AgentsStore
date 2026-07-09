@@ -56,6 +56,8 @@ class Agent(Base):
     attached_files = Column(Text, nullable=True)  # JSON array stored as text
     source_kind = Column(String(50), nullable=True, index=True)
     source_git_path = Column(String(500), nullable=True, index=True)
+    source_branch = Column(String(255), nullable=True, index=True)
+    maturity_status = Column(String(50), nullable=True, default="new", index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     is_active = Column(Boolean, default=True)
