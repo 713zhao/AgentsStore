@@ -13,6 +13,14 @@ from sqlalchemy.orm import selectinload
 from ..models import Agent, AgentVersion, User, UserAgentInteraction, AgentComment
 
 
+READY_MATURITY_PATTERNS = (
+    re.compile(r"\bjira\b", re.IGNORECASE),
+    re.compile(r"\bconfluence\b", re.IGNORECASE),
+    re.compile(r"\bgtest\b", re.IGNORECASE),
+    re.compile(r"code\s*review", re.IGNORECASE),
+)
+
+
 class AgentService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -81,15 +89,27 @@ class AgentService:
         else:  # newest
             query = query.order_by(Agent.created_at.desc())
 
-        # Total count (same filters, no pagination)
-        count_q = select(func.count()).select_from(query.subquery())
-        total_result = await self.db.execute(count_q)
-        total = total_result.scalar_one()
+        # Fetch all filtered/sorted rows, then de-duplicate by name so personal
+        # copies do not shadow or duplicate main-branch entries on Discover.
+        result = await self.db.execute(query)
+        raw_agents = list(result.scalars().all())
+        by_name: dict[str, Agent] = {}
+        for agent in raw_agents:
+            key = (agent.name or "").strip().lower()
+            if not key:
+                continue
+            existing = by_name.get(key)
+            if existing is None:
+                by_name[key] = agent
+                continue
+            existing_main = _is_main_branch(getattr(existing, "source_branch", None))
+            current_main = _is_main_branch(getattr(agent, "source_branch", None))
+            if current_main and not existing_main:
+                by_name[key] = agent
 
-        # Fetch page
-        paged = query.offset(offset).limit(limit)
-        result = await self.db.execute(paged)
-        agents = result.scalars().all()
+        deduped_agents = [a for a in raw_agents if (a.name or "").strip().lower() in by_name and by_name[(a.name or "").strip().lower()] is a]
+        total = len(deduped_agents)
+        agents = deduped_agents[offset:offset + limit]
 
         # Pre-load author data while still in async context to avoid lazy loading errors
         if agents:
@@ -210,7 +230,7 @@ class AgentService:
             contributors=json.dumps(contributors) if contributors else None,
             attached_files=json.dumps(attached_files) if attached_files else None,
             source_branch=source_branch,
-            maturity_status=_normalize_maturity_status(maturity_status or _default_maturity_status_for_branch(source_branch)),
+            maturity_status=_normalize_maturity_status(maturity_status or _default_maturity_status_for_branch(source_branch, name)),
             is_active=True,
         )
         self.db.add(agent)
@@ -413,16 +433,32 @@ def _normalize_maturity_status(value: Optional[str]) -> str:
     return candidate if candidate in {"new", "trial", "ready"} else "new"
 
 
-def _default_maturity_status_for_branch(branch: Optional[str]) -> str:
-    return "ready" if branch == "main" else "new"
+def _suggested_maturity_status_for_name(name: Optional[str]) -> str:
+    candidate = str(name or "").strip()
+    if any(pattern.search(candidate) for pattern in READY_MATURITY_PATTERNS):
+        return "ready"
+    return "trial"
+
+
+def _default_maturity_status_for_branch(branch: Optional[str], name: Optional[str] = None) -> str:
+    return _suggested_maturity_status_for_name(name)
 
 
 def _maturity_tier_from_branch(branch: Optional[str]) -> str:
-    return "certified" if branch == "main" else "personal"
+    return "certified" if branch in {None, "", "main"} else "personal"
+
+
+def _is_main_branch(branch: Optional[str]) -> bool:
+    return (branch or "").strip().lower() in {"", "main"}
 
 
 def _apply_agent_maturity(agent) -> None:
     branch = getattr(agent, "source_branch", None)
-    status = _normalize_maturity_status(getattr(agent, "maturity_status", None) or _default_maturity_status_for_branch(branch))
+    raw_status = str(getattr(agent, "maturity_status", None) or "").strip().lower()
+    if raw_status in {"new", "trial", "ready"}:
+        # Trust any explicitly persisted status (e.g. from a manual edit) as-is.
+        status = raw_status
+    else:
+        status = _default_maturity_status_for_branch(branch, getattr(agent, "name", None))
     object.__setattr__(agent, "maturity_status", status)
     object.__setattr__(agent, "maturity_tier", _maturity_tier_from_branch(branch))

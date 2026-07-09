@@ -389,7 +389,10 @@ body {
 /* ── Agent Cards ─────────────────────────────────────── */
 
 .agent-card {
+    --card-status-tint: transparent;
+    --card-status-border: var(--border);
     background: var(--surface);
+    background-image: linear-gradient(180deg, var(--card-status-tint) 0%, var(--surface) 34%);
     border: 1.5px solid var(--border);
     border-radius: var(--radius);
     padding: 1.25rem;
@@ -400,6 +403,25 @@ body {
     transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
     cursor: pointer;
 }
+
+.agent-card.card-status-new {
+    --card-status-tint: #ffffff;
+    --card-status-border: #cbd5e1;
+    border-color: var(--card-status-border);
+}
+
+.agent-card.card-status-trial {
+    --card-status-tint: #fff2e2;
+    --card-status-border: #f0c48f;
+    border-color: var(--card-status-border);
+}
+
+.agent-card.card-status-ready {
+    --card-status-tint: #eefaf1;
+    --card-status-border: #b8e1c1;
+    border-color: var(--card-status-border);
+}
+
 .agent-card:hover {
     border-color: var(--accent);
     box-shadow: var(--shadow-md);
@@ -415,21 +437,21 @@ body {
     margin-bottom: 0.5rem;
 }
 
-.category-version-row {
+.card-meta-row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
 }
 
+.card-meta-left,
+.card-meta-right,
 .maturity-badges-row {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     flex-wrap: wrap;
-}
-
-.category-version-row .version-badge {
-    margin-left: auto;
 }
 
 .badge, .category.badge, .agent-category {
@@ -454,9 +476,16 @@ body {
     color: #2349a6;
 }
 
+.maturity-tier {
+    min-width: 1.9rem;
+    justify-content: center;
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
+}
+
 .badge-new {
-    background: #f5ead5;
-    color: #8a5a00;
+    background: #f1f5f9;
+    color: #475569;
 }
 
 .badge-trial {
@@ -492,7 +521,7 @@ body {
     align-items: center;
     justify-content: space-between;
     padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--card-status-border);
     margin-top: auto;
 }
 

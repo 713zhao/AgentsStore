@@ -360,7 +360,7 @@ async function loadCatalogItems(kind) {
         const data = await api.get(`/catalog/${encodeURIComponent(kind)}?${params.toString()}`);
         const items = data.items || [];
         if (!items.length) {
-            list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>The git main branch does not have matching items yet.</p></div>';
+            list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching items were found in the indexed catalog branches.</p></div>';
             return;
         }
         list.innerHTML = items.map(renderCatalogItem).join('');
@@ -383,14 +383,10 @@ function renderCatalogItem(item) {
     const maturityStatus = item.maturity_status || 'new';
     const shortDesc = escapeHtml(truncateWords(item.description || 'No description available yet.', 30));
     return `
-<article class="agent-card catalog-card" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
+<article class="agent-card catalog-card card-status-${escapeHtml(maturityStatus)}" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
     <div class="agent-card-body">
         <div class="agent-card-top">
-            <div class="category-version-row">
-                <span class="category badge">${kind}</span>
-                ${(item.kind === 'skills' || item.kind === 'scripts') ? `<span class="category badge version-badge">${version}</span>` : ''}
-            </div>
-            ${renderMaturityBadges(maturityTier, maturityStatus)}
+            ${renderCardMetaRow(kind, maturityStatus, version, maturityTier)}
             <h3 class="agent-card-name">${name}</h3>
             <p class="agent-card-author">by ${escapeHtml(author)}</p>
         </div>
@@ -523,12 +519,33 @@ function normalizeMaturityTier(value, fallback = 'personal') {
     return ['certified', 'personal'].includes(normalized) ? normalized : fallback;
 }
 
+function maturityTierShortLabel(tier) {
+    return normalizeMaturityTier(tier) === 'certified' ? 'C' : 'P';
+}
+
 function renderMaturityBadges(tier, status) {
     const normalizedTier = normalizeMaturityTier(tier);
     const normalizedStatus = normalizeMaturityStatus(status, normalizedTier === 'certified' ? 'ready' : 'new');
     return `<div class="maturity-badges-row">
-        <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(normalizedTier)}</span>
+        <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(maturityTierShortLabel(normalizedTier))}</span>
         <span class="badge maturity-status badge-${normalizedStatus}">${escapeHtml(normalizedStatus)}</span>
+    </div>`;
+}
+
+function renderCardMetaRow(categoryLabel, status, version, tier) {
+    const normalizedTier = normalizeMaturityTier(tier);
+    const normalizedStatus = normalizeMaturityStatus(status, normalizedTier === 'certified' ? 'ready' : 'new');
+    const safeCategory = escapeHtml(categoryLabel || 'general');
+    const safeVersion = escapeHtml(version || 'v01.01.01');
+    return `<div class="card-meta-row">
+        <div class="card-meta-left">
+            <span class="category badge">${safeCategory}</span>
+            <span class="badge maturity-status badge-${normalizedStatus}">${escapeHtml(normalizedStatus)}</span>
+            <span class="badge version-badge">${safeVersion}</span>
+        </div>
+        <div class="card-meta-right">
+            <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(maturityTierShortLabel(normalizedTier))}</span>
+        </div>
     </div>`;
 }
 

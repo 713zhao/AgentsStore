@@ -114,16 +114,18 @@
         }
 
         return `
-<article class="agent-card" data-agent-id="${id}" onclick="showAgentDetail('${id}')" style="cursor:pointer;">
+<article class="agent-card card-status-${maturityStatus}" data-agent-id="${id}" onclick="showAgentDetail('${id}')" style="cursor:pointer;">
     <div class="agent-card-body">
         <div class="agent-card-top">
-            <div class="category-version-row">
-                ${category ? `<span class="category badge">${category}</span>` : ''}
-                <span class="category badge version-badge">${version}</span>
-            </div>
-            <div class="maturity-badges-row">
-                <span class="badge maturity-tier badge-${maturityTier}">${maturityTier}</span>
-                <span class="badge maturity-status badge-${maturityStatus}">${maturityStatus}</span>
+            <div class="card-meta-row">
+                <div class="card-meta-left">
+                    ${category ? `<span class="category badge">${category}</span>` : `<span class="category badge">general</span>`}
+                    <span class="badge maturity-status badge-${maturityStatus}">${maturityStatus}</span>
+                    <span class="badge version-badge">${version}</span>
+                </div>
+                <div class="card-meta-right">
+                    <span class="badge maturity-tier badge-${maturityTier}">${maturityTier === 'certified' ? 'C' : 'P'}</span>
+                </div>
             </div>
             <h3 class="agent-card-name">${name}</h3>
             ${contributorDisplay ? `<p class="agent-card-author">by ${contributorDisplay}</p>` : ''}
