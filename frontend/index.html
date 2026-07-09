@@ -392,7 +392,7 @@
         <button class="close" onclick="closeAapInstallModal()">&times;</button>
         <h2 style="margin-top:0">📦 Install AAP Extension</h2>
         <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
-            AAP (Aumo Assist Panel) is a <strong>VS Code Insiders extension</strong> (<code>.vsix</code>).
+            AAP (Aumo Assist Panel) is a <strong>VS Code extension</strong> (<code>.vsix</code>).
             Follow the steps below to install it correctly inside VS Code.
         </p>
 
@@ -403,7 +403,7 @@
                 <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">1</div>
                 <div>
                     <strong>Download the extension file</strong><br>
-                    <span style="color:var(--text-muted)">Click the button below — save the <code>aap-0.8.0.vsix</code> file anywhere on your PC.</span>
+                    <span style="color:var(--text-muted)">Click the button below — save the <code id="aapVsixFilename">aap.vsix</code> file anywhere on your PC.</span>
                 </div>
             </div>
 
@@ -411,7 +411,7 @@
             <div style="display:flex;gap:12px;align-items:flex-start">
                 <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">2</div>
                 <div>
-                    <strong>Open VS Code Insiders</strong><br>
+                    <strong>Open VS Code</strong><br>
                     <span style="color:var(--text-muted)">Open the <strong>Command Palette</strong> with <kbd>Ctrl+Shift+P</kbd> (or <kbd>F1</kbd>).</span>
                 </div>
             </div>
@@ -442,7 +442,7 @@
 
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
             <button class="btn btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
-            <a href="/downloads/aap-0.8.0.vsix" class="btn btn-primary" download onclick="closeAapInstallModal()">⬇ Download v0.8.0</a>
+            <a href="/downloads/aap-latest.vsix" id="aapDownloadBtn" class="btn btn-primary" download="aap.vsix" onclick="closeAapInstallModal()">⬇ Download latest</a>
         </div>
     </div>
 </div>
@@ -507,5 +507,28 @@ document.getElementById('aapInstallModal').addEventListener('click', function(e)
 <script src="/js/install.js"></script>
 <script src="/js/install-modal.js"></script>
 <script src="/js/app.js"></script>
+<script>
+// Show the current AAP extension version and the exact versioned filename
+(async function loadExtensionVersion() {
+    try {
+        const res = await fetch(`${API_BASE_URL}/extension-version`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const version = data.version;
+        const downloadUrl = data.download_url;
+        const filename = downloadUrl.split('/').pop();
+        const filenameEl = document.getElementById('aapVsixFilename');
+        if (filenameEl) filenameEl.textContent = filename;
+        const downloadBtn = document.getElementById('aapDownloadBtn');
+        if (downloadBtn) {
+            downloadBtn.href = downloadUrl;
+            downloadBtn.setAttribute('download', filename);
+            downloadBtn.textContent = `⬇ Download v${version}`;
+        }
+    } catch (e) {
+        console.warn('Could not load extension version:', e);
+    }
+})();
+</script>
 </body>
 </html>
