@@ -64,6 +64,46 @@ async def _get_catalog_item(item_id: uuid.UUID, db: AsyncSession) -> CatalogItem
     return item
 
 
+async def _catalog_name_conflicts(kind: str, item_name: str, user: User, db: AsyncSession) -> dict:
+    normalized = item_name.strip().lower()
+    result = await db.execute(
+        select(CatalogItem.author_name, CatalogItem.author_email)
+        .where(
+            CatalogItem.kind == kind,
+            CatalogItem.is_active == True,  # noqa: E712
+            func.lower(CatalogItem.name) == normalized,
+        )
+    )
+
+    same_user_exists = False
+    other_users = []
+    seen = set()
+    user_name = (user.username or "").strip().lower()
+    user_email = (user.email or "").strip().lower()
+
+    for author_name, author_email in result.all():
+        a_name = (author_name or "").strip()
+        a_email = (author_email or "").strip()
+        name_match = bool(user_name and a_name.lower() == user_name)
+        email_match = bool(user_email and a_email.lower() == user_email)
+
+        if name_match or email_match:
+            same_user_exists = True
+            continue
+
+        key = (a_name.lower(), a_email.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        other_users.append({"author_name": a_name or None, "author_email": a_email or None})
+
+    return {
+        "exists": bool(same_user_exists or other_users),
+        "same_user_exists": same_user_exists,
+        "other_users": other_users,
+    }
+
+
 @router.get("/{kind}", response_model=CatalogListResponse)
 async def list_catalog_items(
     kind: str,
@@ -76,6 +116,19 @@ async def list_catalog_items(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
     svc = GitCatalogService(db)
     return await svc.list_items(kind=kind, search=search, page=page, limit=limit)
+
+
+@router.get("/{kind}/duplicate-check")
+async def check_catalog_duplicate(
+    kind: str,
+    request: Request,
+    item_name: str = Query(..., min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
+):
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    user = await _get_current_user(request, db)
+    return await _catalog_name_conflicts(kind, item_name, user, db)
 
 
 @router.post("/sync", status_code=status.HTTP_200_OK)
@@ -171,12 +224,24 @@ async def upload_catalog_item(
     kind: str,
     request: Request,
     item_name: Optional[str] = Form(default=None),
+    allow_existing_other_user: bool = Form(default=False),
     files: List[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
 ):
     if kind not in CATALOG_KINDS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
     user = await _get_current_user(request, db)
+    if item_name and item_name.strip():
+        conflict = await _catalog_name_conflicts(kind, item_name, user, db)
+        if conflict["other_users"] and not allow_existing_other_user:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "DUPLICATE_NAME",
+                    "message": f'{kind[:-1].capitalize() if kind.endswith("s") else kind.capitalize()} name "{item_name}" already exists for another user.',
+                    **conflict,
+                },
+            )
     username = user.username or user.email.split("@", 1)[0]
     svc = GitCatalogService(db)
     try:

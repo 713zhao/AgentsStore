@@ -415,6 +415,16 @@ body {
     margin-bottom: 0.5rem;
 }
 
+.category-version-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.category-version-row .version-badge {
+    margin-left: auto;
+}
+
 .badge, .category.badge, .agent-category {
     display: inline-flex;
     align-items: center;

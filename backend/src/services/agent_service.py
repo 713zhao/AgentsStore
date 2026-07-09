@@ -108,12 +108,23 @@ class AgentService:
                 .group_by(AgentComment.agent_id)
             )
             counts = {row.agent_id: row.cnt for row in cnt_result}
+
+            versions_result = await self.db.execute(
+                select(AgentVersion)
+                .where(AgentVersion.agent_id.in_(agent_ids))
+                .order_by(AgentVersion.agent_id.asc(), AgentVersion.created_at.desc())
+            )
+            latest_versions: dict[uuid.UUID, str] = {}
+            for version in versions_result.scalars().all():
+                if version.agent_id not in latest_versions:
+                    latest_versions[version.agent_id] = version.version_number
             
             # Set all attributes while in async context
             for a in agents:
                 a.comment_count = counts.get(a.id, 0)
                 # Force-set the author to prevent lazy loading later
                 object.__setattr__(a, 'author', authors_by_id.get(a.author_id))
+                object.__setattr__(a, 'current_version', latest_versions.get(a.id, 'v01.01.01'))
 
         return {
             "agents": agents,
@@ -138,6 +149,11 @@ class AgentService:
                 select(func.count(AgentComment.id)).where(AgentComment.agent_id == agent_id)
             )
             agent.comment_count = cnt_result.scalar_one() or 0
+            if agent.versions:
+                latest = sorted(agent.versions, key=lambda v: v.created_at or 0, reverse=True)[0]
+                object.__setattr__(agent, 'current_version', latest.version_number)
+            else:
+                object.__setattr__(agent, 'current_version', 'v01.01.01')
         return agent
 
     async def get_agent_by_slug(self, slug: str) -> Optional[Agent]:
@@ -147,7 +163,14 @@ class AgentService:
             .where(Agent.slug == slug, Agent.is_active == True)  # noqa: E712
             .options(selectinload(Agent.versions), selectinload(Agent.author))
         )
-        return result.scalar_one_or_none()
+        agent = result.scalar_one_or_none()
+        if agent:
+            if agent.versions:
+                latest = sorted(agent.versions, key=lambda v: v.created_at or 0, reverse=True)[0]
+                object.__setattr__(agent, 'current_version', latest.version_number)
+            else:
+                object.__setattr__(agent, 'current_version', 'v01.01.01')
+        return agent
 
     async def create_agent(
         self,
@@ -163,8 +186,9 @@ class AgentService:
         agent_file_path: Optional[str] = None,
         skills_file_path: Optional[str] = None,
         tools_file_path: Optional[str] = None,
+        initial_version: str = "v01.01.01",
     ) -> Agent:
-        """Create a new Agent + initial v1.0.0 AgentVersion."""
+        """Create a new Agent + initial AgentVersion."""
         slug = _make_slug(name)
         slug = await self._unique_slug(slug)
 
@@ -188,7 +212,7 @@ class AgentService:
         version = AgentVersion(
             id=uuid.uuid4(),
             agent_id=agent.id,
-            version_number="1.0.0",
+            version_number=_normalize_version_string(initial_version),
             agent_file_path=agent_file_path,
             skills_file_path=skills_file_path,
             tools_file_path=tools_file_path,
@@ -209,8 +233,13 @@ class AgentService:
         manual: Optional[str] = None,
         category: Optional[str] = None,
         repository_url: Optional[str] = None,
+        contributors: Optional[List[str]] = None,
+        attached_files: Optional[List[dict]] = None,
+        source_git_path: Optional[str] = None,
         agent_file_path: Optional[str] = None,
         skills_file_path: Optional[str] = None,
+        tools_file_path: Optional[str] = None,
+        version_number: Optional[str] = None,
     ) -> Optional[Agent]:
         """
         Update agent metadata fields.
@@ -231,15 +260,23 @@ class AgentService:
             agent.category = category
         if repository_url is not None:
             agent.repository_url = repository_url
+        if contributors is not None:
+            agent.contributors = json.dumps(contributors) if contributors else None
+        if attached_files is not None:
+            agent.attached_files = json.dumps(attached_files) if attached_files else None
+        if source_git_path is not None:
+            agent.source_kind = "agents"
+            agent.source_git_path = source_git_path
 
         if agent_file_path is not None:
-            new_version_number = await self._next_version(agent_id)
+            new_version_number = _normalize_version_string(version_number) if version_number else await self._next_version(agent_id)
             new_version = AgentVersion(
                 id=uuid.uuid4(),
                 agent_id=agent_id,
                 version_number=new_version_number,
                 agent_file_path=agent_file_path,
                 skills_file_path=skills_file_path,
+                tools_file_path=tools_file_path,
                 description=agent.description,
                 manual=agent.manual,
                 is_active=True,
@@ -273,7 +310,7 @@ class AgentService:
             counter += 1
 
     async def _next_version(self, agent_id: uuid.UUID) -> str:
-        """Return the next semver patch string for an agent's versions."""
+        """Return next patch version in vMM.mm.pp format."""
         result = await self.db.execute(
             select(AgentVersion.version_number)
             .where(AgentVersion.agent_id == agent_id)
@@ -281,14 +318,9 @@ class AgentService:
             .limit(1)
         )
         latest = result.scalar_one_or_none()
-        if not latest:
-            return "1.0.0"
-        try:
-            parts = [int(x) for x in latest.split(".")]
-            parts[-1] += 1
-            return ".".join(str(p) for p in parts)
-        except (ValueError, AttributeError):
-            return "1.0.0"
+        major, minor, patch = _parse_version_triplet(latest)
+        patch += 1
+        return _format_version(major, minor, patch)
 
 
 def _keyword_matches(text: Optional[str], term: str) -> bool:
@@ -336,3 +368,26 @@ def _make_slug(name: str) -> str:
     slug = re.sub(r"[^a-z0-9\s\-]", "", slug)
     slug = re.sub(r"\s+", "-", slug).strip("-")
     return slug or "agent"
+
+
+def _parse_version_triplet(value: Optional[str]) -> tuple[int, int, int]:
+    if not value:
+        return (1, 1, 0)
+    txt = str(value).strip()
+    txt = txt[1:] if txt.lower().startswith("v") else txt
+    m = re.search(r"(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?", txt)
+    if not m:
+        return (1, 1, 0)
+    major = int(m.group(1) or 1)
+    minor = int(m.group(2) or 1)
+    patch = int(m.group(3) or 0)
+    return (major, minor, patch)
+
+
+def _format_version(major: int, minor: int, patch: int) -> str:
+    return f"v{major:02d}.{minor:02d}.{patch:02d}"
+
+
+def _normalize_version_string(value: Optional[str]) -> str:
+    major, minor, patch = _parse_version_triplet(value)
+    return _format_version(major, minor, patch)

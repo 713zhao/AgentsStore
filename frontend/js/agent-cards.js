@@ -72,6 +72,7 @@
         const name = _esc(agent.name || 'Unnamed Agent');
         const description = _esc(agent.description || 'No description provided.');
         const category = _esc(agent.category || '');
+        const version = _esc(agent.current_version || 'v01.01.01');
         const likes = Number(agent.like_count) || 0;
         const comments = Number(agent.comment_count) || 0;
         const id = _esc(agent.id || '');
@@ -114,7 +115,10 @@
 <article class="agent-card" data-agent-id="${id}" onclick="showAgentDetail('${id}')" style="cursor:pointer;">
     <div class="agent-card-body">
         <div class="agent-card-top">
-            ${category ? `<span class="category badge">${category}</span>` : ''}
+            <div class="category-version-row">
+                ${category ? `<span class="category badge">${category}</span>` : ''}
+                <span class="category badge version-badge">${version}</span>
+            </div>
             <h3 class="agent-card-name">${name}</h3>
             ${contributorDisplay ? `<p class="agent-card-author">by ${contributorDisplay}</p>` : ''}
         </div>

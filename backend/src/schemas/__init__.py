@@ -143,6 +143,7 @@ class AgentResponse(BaseModel):
     license: Optional[str]
     contributors: List[str] = []
     attached_files: List[dict] = []
+    current_version: Optional[str] = None
     like_count: int
     comment_count: int = 0
     is_active: bool
@@ -216,6 +217,7 @@ class CatalogItemResponse(BaseModel):
     branch: str
     author_name: Optional[str] = None
     author_email: Optional[str] = None
+    version: Optional[str] = None
     last_commit_sha: Optional[str] = None
     last_commit_at: Optional[datetime] = None
     like_count: int = 0

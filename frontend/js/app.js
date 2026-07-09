@@ -18,6 +18,8 @@ const state = {
     isAuthenticated: false,
 };
 
+let _publishInProgress = false;
+
 // ============================================================
 // API Client
 // ============================================================
@@ -376,12 +378,16 @@ function renderCatalogItem(item) {
     const itemIdArg = escapeHtml(JSON.stringify(item.id || ''));
     const itemNameArg = escapeHtml(JSON.stringify(item.name || 'Unnamed item'));
     const kind = escapeHtml(item.kind || 'catalog');
+    const version = escapeHtml(item.version || 'v01.01.01');
     const shortDesc = escapeHtml(truncateWords(item.description || 'No description available yet.', 30));
     return `
 <article class="agent-card catalog-card" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
     <div class="agent-card-body">
         <div class="agent-card-top">
-            <span class="category badge">${kind}</span>
+            <div class="category-version-row">
+                <span class="category badge">${kind}</span>
+                ${(item.kind === 'skills' || item.kind === 'scripts') ? `<span class="category badge version-badge">${version}</span>` : ''}
+            </div>
             <h3 class="agent-card-name">${name}</h3>
             <p class="agent-card-author">by ${escapeHtml(author)}</p>
         </div>
@@ -1615,11 +1621,28 @@ async function publishAgent(event) {
         return;
     }
 
-    const publishKind = document.getElementById('publishKind')?.value || 'agents';
-    if (publishKind !== 'agents') {
-        await publishCatalogItem(publishKind);
+    if (_publishInProgress) {
+        showNotification('Publish is already in progress. Please wait.', 'info');
         return;
     }
+
+    const publishKind = document.getElementById('publishKind')?.value || 'agents';
+    const submitBtn = publishKind === 'agents'
+        ? document.getElementById('publishSubmitBtn')
+        : document.getElementById('catalogPublishSubmitBtn');
+    const originalBtnText = submitBtn ? submitBtn.textContent : 'Publish';
+
+    _publishInProgress = true;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = publishKind === 'agents' ? 'Publishing...' : 'Uploading...';
+    }
+
+    try {
+        if (publishKind !== 'agents') {
+            await publishCatalogItem(publishKind);
+            return;
+        }
 
     // Build FormData manually — HTML field names differ from backend param names
     const formData = new FormData();
@@ -1664,7 +1687,31 @@ async function publishAgent(event) {
         if (val) formData.append('contributors', val);
     });
 
-    try {
+        // Duplicate check: allow same-user duplicate, confirm for other-user duplicate.
+        try {
+            const dup = await api.get(`/agents/duplicate-check?name=${encodeURIComponent(name)}`);
+            if (dup && dup.exists) {
+                if (dup.same_user_exists) {
+                    showNotification('You already have an agent with this name. It will publish to your same personal branch.', 'info');
+                }
+                if (Array.isArray(dup.other_users) && dup.other_users.length) {
+                    const ownerLabel = dup.other_users
+                        .map(u => u.username || u.email || 'unknown user')
+                        .join(', ');
+                    const proceed = window.confirm(
+                        `An agent named "${name}" already exists by: ${ownerLabel}.\n\nDo you want to create another one with the same name?`
+                    );
+                    if (!proceed) {
+                        showNotification('Publish cancelled.', 'info');
+                        return;
+                    }
+                    formData.append('allow_existing_other_user', 'true');
+                }
+            }
+        } catch (dupErr) {
+            console.warn('Could not check duplicate agent names:', dupErr);
+        }
+
         await api.uploadFile('/agents', formData);
         showNotification('Agent published successfully!', 'success');
         document.getElementById('publishForm').reset();
@@ -1672,6 +1719,12 @@ async function publishAgent(event) {
         navigateTo('myAgentsPage');
     } catch (error) {
         showNotification('Failed to publish agent: ' + error.message, 'error');
+    } finally {
+        _publishInProgress = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalBtnText;
+        }
     }
 }
 
@@ -1692,6 +1745,33 @@ async function publishCatalogItem(kind) {
     const formData = new FormData();
     if (itemName) formData.append('item_name', itemName);
     files.forEach(file => formData.append('files', file));
+
+    // Duplicate check for non-agent catalog kinds with explicit user confirmation.
+    if (itemName && (kind === 'skills' || kind === 'scripts')) {
+        try {
+            const dup = await api.get(`/catalog/${encodeURIComponent(kind)}/duplicate-check?item_name=${encodeURIComponent(itemName)}`);
+            if (dup && dup.exists) {
+                if (dup.same_user_exists) {
+                    showNotification(`You already have a ${_catalogKindLabel(kind).toLowerCase()} with this name. Upload will continue on your same branch.`, 'info');
+                }
+                if (Array.isArray(dup.other_users) && dup.other_users.length) {
+                    const ownerLabel = dup.other_users
+                        .map(u => u.author_name || u.author_email || 'unknown user')
+                        .join(', ');
+                    const proceed = window.confirm(
+                        `A ${_catalogKindLabel(kind)} named "${itemName}" already exists by: ${ownerLabel}.\n\nDo you want to create another one with the same name?`
+                    );
+                    if (!proceed) {
+                        showNotification('Upload cancelled.', 'info');
+                        return;
+                    }
+                    formData.append('allow_existing_other_user', 'true');
+                }
+            }
+        } catch (dupErr) {
+            console.warn(`Could not check duplicate ${kind} names:`, dupErr);
+        }
+    }
 
     try {
         const result = await api.uploadFile(`/catalog/${encodeURIComponent(kind)}/upload`, formData);

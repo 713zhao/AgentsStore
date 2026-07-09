@@ -7,19 +7,20 @@ PUT  /api/agents/{agent_id} - update agent / upload new version (T072)
 DELETE /api/agents/{agent_id} - soft-delete agent (T073)
 """
 import uuid
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, UploadFile, File, Form, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import List, Optional
 import json as _json
 from datetime import datetime
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 import io
 import zipfile
 
 from ...database import get_db
-from ...models import Agent, AgentComment
+from ...models import Agent, AgentComment, AgentVersion, User
 from ...services.agent_service import AgentService
 from ...services.file_processor import FileProcessorService
 from ...services.file_validator import FileValidationService
@@ -29,6 +30,26 @@ from ...schemas import AgentListResponse, AgentDetailResponse, AgentCreateRespon
 from ...security.jwt_handler import decode_access_token
 
 router = APIRouter()
+
+
+def _extract_version_from_text(text: str) -> Optional[str]:
+    """Extract version from file/manual text; normalize to vMM.mm.pp format."""
+    if not text:
+        return None
+    patterns = [
+        r"(?im)^\s*(?:version|ver)\s*[:=]\s*v?(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?\b",
+        r"(?i)\bv(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+        r"(?i)\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text)
+        if not m:
+            continue
+        major = int(m.group(1) or 1)
+        minor = int(m.group(2) or 1)
+        patch = int(m.group(3) or 1)
+        return f"v{major:02d}.{minor:02d}.{patch:02d}"
+    return None
 
 
 def _optional_user_id(request: Request) -> Optional[uuid.UUID]:
@@ -115,6 +136,47 @@ async def list_agents(
     except Exception as e:
         # In production, re-raise the exception
         raise
+
+
+@router.get("/duplicate-check")
+async def check_agent_name_duplicate(
+    request: Request,
+    name: str = Query(..., min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
+):
+    """Check whether an agent name already exists and whether it belongs to the current user."""
+    user_id = _require_user_id(request)
+    normalized = name.strip().lower()
+
+    result = await db.execute(
+        select(Agent.id, Agent.author_id, User.username, User.email)
+        .join(User, User.id == Agent.author_id)
+        .where(Agent.is_active == True, func.lower(Agent.name) == normalized)  # noqa: E712
+    )
+
+    same_user_exists = False
+    other_users = []
+    seen_other = set()
+
+    for _agent_id, author_id, username, email in result.all():
+        if author_id == user_id:
+            same_user_exists = True
+            continue
+        key = str(author_id)
+        if key in seen_other:
+            continue
+        seen_other.add(key)
+        other_users.append({
+            "author_id": str(author_id),
+            "username": username,
+            "email": email,
+        })
+
+    return {
+        "exists": bool(same_user_exists or other_users),
+        "same_user_exists": same_user_exists,
+        "other_users": other_users,
+    }
 
 
 @router.get("/me", response_model=AgentListResponse)
@@ -614,6 +676,7 @@ async def create_agent(
     license: Optional[str] = Form(default="MIT"),
     contributors: Optional[List[str]] = Form(default=None),
     manual: Optional[str] = Form(default=None),
+    allow_existing_other_user: bool = Form(default=False),
     agent_file: UploadFile = File(...),
     skill_files: Optional[List[UploadFile]] = File(default=None),
     tool_files: Optional[List[UploadFile]] = File(default=None),
@@ -629,6 +692,32 @@ async def create_agent(
 
     # Normalize contributors: strip blank entries
     clean_contributors = [c.strip() for c in (contributors or []) if c and c.strip()]
+
+    # Read once for version detection, then rewind for git upload / processing.
+    raw_agent_bytes = await agent_file.read()
+    try:
+        detected_version = _extract_version_from_text(raw_agent_bytes.decode("utf-8", errors="replace"))
+    finally:
+        agent_file.file.seek(0)
+
+    duplicate_result = await db.execute(
+        select(Agent.author_id)
+        .where(Agent.is_active == True, func.lower(Agent.name) == name.strip().lower())  # noqa: E712
+    )
+    duplicate_author_ids = {str(row[0]) for row in duplicate_result.all()}
+    has_same_user_duplicate = str(author_id) in duplicate_author_ids
+    has_other_user_duplicate = any(aid != str(author_id) for aid in duplicate_author_ids)
+
+    if has_other_user_duplicate and not allow_existing_other_user:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_NAME",
+                "message": f'Agent name "{name}" already exists for another user.',
+                "same_user_exists": has_same_user_duplicate,
+                "has_other_user_duplicate": True,
+            },
+        )
 
     final_description = description.strip() if description and description.strip() else None
     final_manual = manual.strip() if manual and manual.strip() else None
@@ -712,7 +801,7 @@ async def create_agent(
         )
         return AgentCreateResponse(
             agent_id=agent["id"],
-            version="1.0.0",
+            version=detected_version or "v01.01.01",
             message="Agent published successfully",
         )
 
@@ -727,21 +816,66 @@ async def create_agent(
     # Prefer the user-provided manual; fall back to LLM result
     final_manual = (manual.strip() if manual and manual.strip() else processed["manual"])
 
+    explicit_version = detected_version or _extract_version_from_text(final_manual or "")
+
     svc = AgentService(db)
-    agent = await svc.create_agent(
-        author_id=author_id,
-        name=name,
-        description=final_description,
-        manual=final_manual,
-        category=category,
-        repository_url=repository_url,
-        license=license or "MIT",
-        contributors=clean_contributors or None,
-        attached_files=git_attached_files or None,
-        agent_file_path=git_agent_path or processed["agent_file_path"],
-        skills_file_path=git_skills_path or processed["skills_file_path"],
-        tools_file_path=git_tools_path,
-    )
+    current_version = explicit_version or "v01.01.01"
+
+    existing_same_user = None
+    if has_same_user_duplicate:
+        existing_result = await db.execute(
+            select(Agent)
+            .where(
+                Agent.is_active == True,  # noqa: E712
+                Agent.author_id == author_id,
+                func.lower(Agent.name) == name.strip().lower(),
+            )
+            .order_by(Agent.updated_at.desc())
+            .limit(1)
+        )
+        existing_same_user = existing_result.scalar_one_or_none()
+
+    if existing_same_user:
+        agent = await svc.update_agent(
+            agent_id=existing_same_user.id,
+            name=name,
+            description=final_description,
+            manual=final_manual,
+            category=category,
+            repository_url=repository_url,
+            contributors=clean_contributors or None,
+            attached_files=git_attached_files or None,
+            source_git_path=git_agent_path,
+            agent_file_path=git_agent_path or processed["agent_file_path"],
+            skills_file_path=git_skills_path or processed["skills_file_path"],
+            tools_file_path=git_tools_path,
+            version_number=explicit_version,
+        )
+        # If version wasn't present in file/manual, backend generated next version.
+        if not explicit_version:
+            version_result = await db.execute(
+                select(AgentVersion.version_number)
+                .where(AgentVersion.agent_id == existing_same_user.id)
+                .order_by(AgentVersion.created_at.desc())
+                .limit(1)
+            )
+            current_version = version_result.scalar_one_or_none() or "v01.01.01"
+    else:
+        agent = await svc.create_agent(
+            author_id=author_id,
+            name=name,
+            description=final_description,
+            manual=final_manual,
+            category=category,
+            repository_url=repository_url,
+            license=license or "MIT",
+            contributors=clean_contributors or None,
+            attached_files=git_attached_files or None,
+            agent_file_path=git_agent_path or processed["agent_file_path"],
+            skills_file_path=git_skills_path or processed["skills_file_path"],
+            tools_file_path=git_tools_path,
+            initial_version=current_version,
+        )
 
     if git_agent_path:
         agent.source_kind = "agents"
@@ -750,8 +884,8 @@ async def create_agent(
 
     return AgentCreateResponse(
         agent_id=agent.id,
-        version="1.0.0",
-        message="Agent created successfully",
+        version=current_version,
+        message="Agent published successfully",
     )
 
 

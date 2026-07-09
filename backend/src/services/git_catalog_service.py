@@ -95,7 +95,34 @@ class GitCatalogService:
         total_result = await self.db.execute(select(func.count()).select_from(query.subquery()))
         total = total_result.scalar_one()
         result = await self.db.execute(query.offset(offset).limit(limit))
-        return {"items": list(result.scalars().all()), "total": total, "page": page, "limit": limit}
+        items = list(result.scalars().all())
+        payload_items = []
+        for item in items:
+            try:
+                tags = json.loads(item.tags) if item.tags else []
+            except (json.JSONDecodeError, ValueError, TypeError):
+                tags = []
+            payload_items.append({
+                "id": item.id,
+                "kind": item.kind,
+                "name": item.name,
+                "slug": item.slug,
+                "description": item.description,
+                "tags": tags if isinstance(tags, list) else [],
+                "git_path": item.git_path,
+                "branch": item.branch,
+                "author_name": item.author_name,
+                "author_email": item.author_email,
+                "version": await self._resolve_item_version(item),
+                "last_commit_sha": item.last_commit_sha,
+                "last_commit_at": item.last_commit_at,
+                "like_count": item.like_count or 0,
+                "comment_count": item.comment_count or 0,
+                "is_active": item.is_active,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            })
+        return {"items": payload_items, "total": total, "page": page, "limit": limit}
 
     async def get_item_detail(self, item_id: uuid.UUID) -> dict:
         """Return a single catalog item with its file/README content for the detail view."""
@@ -138,6 +165,10 @@ class GitCatalogService:
             except Exception:  # noqa: BLE001 - category is best-effort
                 category = category
 
+        version = self._extract_version_from_text(content)
+        if not version:
+            version = await self._resolve_item_version(item)
+
         return {
             "id": str(item.id),
             "kind": item.kind,
@@ -150,6 +181,7 @@ class GitCatalogService:
             "author_name": item.author_name,
             "author_email": item.author_email,
             "contributors": contributors if isinstance(contributors, list) else [],
+            "version": version,
             "like_count": item.like_count or 0,
             "comment_count": item.comment_count or 0,
             "content": content,
@@ -308,8 +340,7 @@ class GitCatalogService:
             self._run_git(["push", "origin", self.main_branch], cwd=self.repo_path)
 
     def resolve_catalog_path(self, git_path: str) -> Path:
-        """Return the checked-out filesystem path for a catalog git path."""
-        self._ensure_main_checkout()
+        """Return the local filesystem path for a catalog git path."""
         path = (self.repo_path / git_path).resolve()
         if not str(path).startswith(str(self.repo_path)) or not path.exists():
             raise FileNotFoundError(git_path)
@@ -365,10 +396,13 @@ class GitCatalogService:
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
         contributors = commit_info.get("authors") or []
+        preview = self._read_preview(entry_path)
+        version = self._extract_version_from_text(preview) or "v01.01.01"
         item.metadata_json = json.dumps({
             "source": "git",
             "mode": "directory" if entry_path.is_dir() else "file",
             "contributors": contributors,
+            "version": version,
         })
         if not item.description or not self._has_tags(item.tags):
             analysis = await self._analyze_catalog_item(kind, item.name, git_path, entry_path)
@@ -679,6 +713,55 @@ class GitCatalogService:
             if clean and not clean.startswith("---"):
                 return clean[:500]
         return None
+
+    async def _resolve_item_version(self, item: CatalogItem) -> str:
+        """Resolve catalog item version from metadata or item content with fallback."""
+        # 1) Metadata version if present.
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            if isinstance(meta, dict):
+                meta_version = meta.get("version")
+                if isinstance(meta_version, str) and meta_version.strip():
+                    return self._normalize_version_string(meta_version)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+
+        # 2) Parse from the file/folder content.
+        try:
+            path = await asyncio.to_thread(self.resolve_catalog_path, item.git_path)
+            preview = await asyncio.to_thread(self._read_preview, path)
+            parsed = self._extract_version_from_text(preview)
+            if parsed:
+                return parsed
+        except (RuntimeError, FileNotFoundError):
+            pass
+
+        # 3) Deterministic fallback.
+        return "v01.01.01"
+
+    def _extract_version_from_text(self, text: str) -> Optional[str]:
+        if not text:
+            return None
+        patterns = [
+            r"(?im)^\s*(?:version|ver)\s*[:=]\s*v?(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?\b",
+            r"(?i)\bv(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+            r"(?i)\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+        ]
+        for pat in patterns:
+            match = re.search(pat, text)
+            if not match:
+                continue
+            major = int(match.group(1) or 1)
+            minor = int(match.group(2) or 1)
+            patch = int(match.group(3) or 1)
+            return f"v{major:02d}.{minor:02d}.{patch:02d}"
+        return None
+
+    def _normalize_version_string(self, value: str) -> str:
+        parsed = self._extract_version_from_text(str(value))
+        if parsed:
+            return parsed
+        return "v01.01.01"
 
     def _has_tags(self, raw_tags: Optional[str]) -> bool:
         if not raw_tags:
