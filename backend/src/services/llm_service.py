@@ -398,3 +398,66 @@ class LLMService:
         if skills_file_content:
             parts.append(f"## Skills File\n\n{skills_file_content}")
         return "\n\n".join(parts)
+
+    async def analyze_catalog_item(self, kind: str, name: str, git_path: str, content: str) -> dict:
+        """
+        Analyze a catalog item and return structured metadata.
+        
+        Returns:
+            dict with keys: description, tags, maturity_status, etc.
+        """
+        user_message = f"## {kind.title()}: {name}\n## Path: {git_path}\n\n{content}"
+        system_prompt = (
+            "Analyze this catalog item and return a JSON object with: "
+            '"description" (one-paragraph summary, max 500 chars), '
+            '"tags" (list of relevant tags), '
+            '"maturity_status" (one of: new, beta, ready, stable), '
+            '"kind" (one of: agents, skills, scripts, mcp-servers, hooks). '
+            "Return ONLY the JSON object."
+        )
+        
+        result = await self._call_with_fallback_prompt(system_prompt, user_message)
+        
+        try:
+            data = json.loads(result.strip())
+        except (json.JSONDecodeError, ValueError):
+            data = {}
+        
+        return {
+            "description": data.get("description", "")[:500],
+            "tags": data.get("tags", []) if isinstance(data.get("tags"), list) else [],
+            "maturity_status": data.get("maturity_status", "new"),
+            "kind": kind,
+        }
+
+
+def fallback_catalog_analysis(kind: str, name: str, git_path: str, content: str) -> dict:
+    """
+    Fallback analysis for catalog items when LLM is unavailable.
+    Extracts basic metadata directly from content.
+    """
+    description = ""
+    for line in content.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and not stripped.startswith("---"):
+            description = stripped[:500]
+            break
+    
+    # Tag heuristic based on content
+    tags = []
+    content_lower = content.lower()
+    if "test" in content_lower:
+        tags.append("testing")
+    if "debug" in content_lower:
+        tags.append("debugging")
+    if "code" in content_lower or "agent" in content_lower:
+        tags.append("code")
+    if "productivity" in content_lower:
+        tags.append("productivity")
+    
+    return {
+        "description": description,
+        "tags": tags,
+        "maturity_status": "new",
+        "kind": kind,
+        }

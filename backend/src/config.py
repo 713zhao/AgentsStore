@@ -42,6 +42,14 @@ class Settings(BaseSettings):
     debug: bool = False
     log_level: str = "INFO"
     
+    # Git Catalog Sync (ai4dev repository)
+    git_catalog_repo_url: str = "https://github.com/tcs-gvd/ai4dev.git"
+    git_catalog_repo_path: str = "./backend/data/ai4dev"
+    git_catalog_main_branch: str = "main"
+    git_catalog_root: str = ".github"
+    git_catalog_branch_prefix: str = "feature/"
+    git_catalog_sync_interval_hours: int = 24
+    
     class Config:
         env_file = ".env"
         case_sensitive = False

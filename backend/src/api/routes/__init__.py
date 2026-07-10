@@ -45,6 +45,14 @@ def include_routes():
     except ImportError as e:
         print(f"[Routes] ✗ Failed to import agents routes: {e}")
 
+    # Import catalog routes
+    try:
+        from .catalog import router as catalog_routes
+        api_router.include_router(catalog_routes, prefix="/catalog", tags=["Catalog"])
+        print("[Routes] ✓ Catalog routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import catalog routes: {e}")
+
     # Import users routes
     try:
         from .users import router as users_routes
