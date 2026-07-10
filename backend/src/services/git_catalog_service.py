@@ -5,7 +5,6 @@ import os
 import re
 import shutil
 import subprocess
-import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -48,13 +47,6 @@ READY_MATURITY_PATTERNS = (
 
 
 class GitCatalogService:
-    # Throttle for the per-request personal-branch sync (list_items is called on
-    # every catalog page load, but re-checking out and re-scanning every local
-    # personal branch each time is expensive). Cache is keyed by kind and shared
-    # across instances since a new GitCatalogService is created per request.
-    _PERSONAL_SYNC_TTL_SECONDS = 45.0
-    _personal_sync_last_run: dict[str, float] = {}
-
     def __init__(self, db: AsyncSession):
         self.db = db
         self.repo_url = settings.git_catalog_repo_url
@@ -92,7 +84,6 @@ class GitCatalogService:
         limit: int = 50,
     ) -> dict:
         self._validate_kind(kind)
-        await self._sync_local_personal_branches(kind)
         limit = min(limit, 100)
         offset = (page - 1) * limit
         query = select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
@@ -577,18 +568,24 @@ class GitCatalogService:
         entry_git_paths = self._catalog_entry_git_paths(kind, saved_paths)
         await self._sync_branch_items(branch_name, {kind}, entry_git_paths)
 
-    async def _sync_local_personal_branches(self, kind: str) -> None:
-        now = time.monotonic()
-        last_run = self._personal_sync_last_run.get(kind)
-        if last_run is not None and (now - last_run) < self._PERSONAL_SYNC_TTL_SECONDS:
-            return
+    async def sync_all_personal_branches(self) -> int:
+        """Sync every local personal branch for every catalog kind.
+
+        Runs on the same interval-based background schedule as sync_from_main
+        (see _catalog_sync_loop in main.py), rather than being throttled
+        per-request. Uploads via the web UI already sync immediately
+        (see _sync_uploaded_branch_items), so this periodic resync only needs
+        to catch changes made outside that flow (e.g. a branch updated
+        elsewhere).
+        """
         try:
             branches = await asyncio.to_thread(self._list_local_personal_branches)
         except RuntimeError:
-            return
+            return 0
+        all_kinds = set(CATALOG_DEFINITIONS.keys())
         for branch_name in branches:
-            await self._sync_branch_items(branch_name, {kind})
-        self._personal_sync_last_run[kind] = now
+            await self._sync_branch_items(branch_name, all_kinds)
+        return len(branches)
 
     async def _sync_branch_items(
         self,

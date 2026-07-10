@@ -59,7 +59,7 @@ async def lifespan(app: FastAPI):
 
 
 async def _catalog_sync_loop():
-    """Sync the database with the git main branch on startup and daily."""
+    """Sync the database with the git main branch and personal branches on startup and daily."""
     from . import database as database_module
     from .services.git_catalog_service import GitCatalogService
 
@@ -68,8 +68,14 @@ async def _catalog_sync_loop():
         try:
             if database_module.async_session is not None:
                 async with database_module.async_session() as session:
-                    synced = await GitCatalogService(session).sync_from_main()
-                    logger.info("Git catalog sync complete", synced=synced)
+                    service = GitCatalogService(session)
+                    synced = await service.sync_from_main()
+                    personal_branches = await service.sync_all_personal_branches()
+                    logger.info(
+                        "Git catalog sync complete",
+                        synced=synced,
+                        personal_branches=personal_branches,
+                    )
         except Exception as exc:
             logger.warning("Git catalog sync failed", error=str(exc))
         await asyncio.sleep(interval)
