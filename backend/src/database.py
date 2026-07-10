@@ -8,6 +8,7 @@ storage_backend options (set via STORAGE_BACKEND env var or config):
 """
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker, declarative_base
+from sqlalchemy import text
 from .config import settings
 
 # Base class for ORM models
@@ -74,6 +75,31 @@ async def create_tables():
         return
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if settings.storage_backend.lower() == "sqlite":
+            columns = await conn.execute(text("PRAGMA table_info(agents)"))
+            existing = {row[1] for row in columns.fetchall()}
+            if "source_kind" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN source_kind VARCHAR(50)"))
+            if "source_git_path" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN source_git_path VARCHAR(500)"))
+            if "source_branch" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN source_branch VARCHAR(255)"))
+            if "maturity_status" not in existing:
+                await conn.execute(text("ALTER TABLE agents ADD COLUMN maturity_status VARCHAR(50) DEFAULT 'new'"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_kind ON agents(source_kind)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_git_path ON agents(source_git_path)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_source_branch ON agents(source_branch)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agents_maturity_status ON agents(maturity_status)"))
+            catalog_columns = await conn.execute(text("PRAGMA table_info(catalog_items)"))
+            existing_catalog = {row[1] for row in catalog_columns.fetchall()}
+            if "description" not in existing_catalog:
+                await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN description TEXT"))
+            if "tags" not in existing_catalog:
+                await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN tags TEXT"))
+            if "like_count" not in existing_catalog:
+                await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN like_count INTEGER DEFAULT 0"))
+            if "comment_count" not in existing_catalog:
+                await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN comment_count INTEGER DEFAULT 0"))
 
 
 async def get_db():

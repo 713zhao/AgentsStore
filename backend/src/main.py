@@ -4,6 +4,7 @@ FastAPI Application Entry Point
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+import asyncio
 import os
 
 from .logging_config import setup_logging, logger
@@ -37,12 +38,47 @@ async def lifespan(app: FastAPI):
     # Initialize Redis (non-blocking; app works without it)
     await init_redis()
 
+    sync_task = None
+    if settings.storage_backend.lower() != "json":
+        sync_task = asyncio.create_task(_catalog_sync_loop())
+
     logger.info("Application startup complete")
-    yield
+    try:
+        yield
+    finally:
+        if sync_task:
+            sync_task.cancel()
+            try:
+                await sync_task
+            except asyncio.CancelledError:
+                pass
 
     # Cleanup
     await close_redis()
     logger.info("Application shutdown complete")
+
+
+async def _catalog_sync_loop():
+    """Sync the database with the git main branch and personal branches on startup and daily."""
+    from . import database as database_module
+    from .services.git_catalog_service import GitCatalogService
+
+    interval = max(settings.git_catalog_sync_interval_hours, 1) * 60 * 60
+    while True:
+        try:
+            if database_module.async_session is not None:
+                async with database_module.async_session() as session:
+                    service = GitCatalogService(session)
+                    synced = await service.sync_from_main()
+                    personal_branches = await service.sync_all_personal_branches()
+                    logger.info(
+                        "Git catalog sync complete",
+                        synced=synced,
+                        personal_branches=personal_branches,
+                    )
+        except Exception as exc:
+            logger.warning("Git catalog sync failed", error=str(exc))
+        await asyncio.sleep(interval)
 
 
 app = FastAPI(

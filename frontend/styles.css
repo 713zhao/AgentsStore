@@ -307,7 +307,10 @@ body {
 /* ── Agent Cards ─────────────────────────────────────── */
 
 .agent-card {
+    --card-status-tint: transparent;
+    --card-status-border: var(--border);
     background: var(--surface);
+    background-image: linear-gradient(180deg, var(--card-status-tint) 0%, var(--surface) 34%);
     border: 1.5px solid var(--border);
     border-radius: var(--radius);
     padding: 1.25rem;
@@ -318,6 +321,25 @@ body {
     transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
     cursor: pointer;
 }
+
+.agent-card.card-status-new {
+    --card-status-tint: #ffffff;
+    --card-status-border: #cbd5e1;
+    border-color: var(--card-status-border);
+}
+
+.agent-card.card-status-trial {
+    --card-status-tint: #fff2e2;
+    --card-status-border: #f0c48f;
+    border-color: var(--card-status-border);
+}
+
+.agent-card.card-status-ready {
+    --card-status-tint: #eefaf1;
+    --card-status-border: #b8e1c1;
+    border-color: var(--card-status-border);
+}
+
 .agent-card:hover {
     border-color: var(--accent);
     box-shadow: var(--shadow-md);
@@ -333,6 +355,23 @@ body {
     margin-bottom: 0.5rem;
 }
 
+.card-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.card-meta-left,
+.card-meta-right,
+.maturity-badges-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
 .badge, .category.badge, .agent-category {
     display: inline-flex;
     align-items: center;
@@ -343,6 +382,38 @@ body {
     background: rgba(99,102,241,0.1);
     color: var(--accent);
     width: fit-content;
+}
+
+.badge-certified {
+    background: #dff7e8;
+    color: #0f6b3c;
+}
+
+.badge-personal {
+    background: #e7eefc;
+    color: #2349a6;
+}
+
+.maturity-tier {
+    min-width: 1.9rem;
+    justify-content: center;
+    padding-left: 0.45rem;
+    padding-right: 0.45rem;
+}
+
+.badge-new {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.badge-trial {
+    background: #ffe7cc;
+    color: #b85a00;
+}
+
+.badge-ready {
+    background: #d8f3dc;
+    color: #1b6e3a;
 }
 
 .agent-card-name, .agent-name {
@@ -368,7 +439,7 @@ body {
     align-items: center;
     justify-content: space-between;
     padding-top: 0.75rem;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--card-status-border);
     margin-top: auto;
 }
 
@@ -640,24 +711,19 @@ body {
 #authFormContainer p a:hover { text-decoration: underline; }
 
 /* ── Install Modal ───────────────────────────────────── */
+/* Markup: #installModal.modal > .modal-overlay + .modal-dialog >
+   .modal-header / .modal-body / .modal-footer (see components/install-modal.html) */
 
-.install-modal-overlay {
+.modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0,0,0,.8);
-    z-index: 600;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    backdrop-filter: blur(4px);
 }
 
-.install-modal {
-    background: #1a1a24;
-    color: #f1f5f9;
-    border: 1.5px solid rgba(255,255,255,0.1);
+.modal-dialog {
+    background: var(--surface);
+    color: var(--text);
+    border: 1.5px solid var(--border);
     border-radius: var(--radius);
-    padding: 2rem;
     max-width: 440px;
     width: 100%;
     position: relative;
@@ -665,42 +731,91 @@ body {
     animation: modalIn 0.2s ease;
 }
 
-.install-modal h2,
-.install-modal h3 {
-    color: #ffffff;
-    margin-bottom: 1rem;
+.modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1.5rem 1.5rem 0.5rem;
 }
 
-.install-modal p,
-.install-modal li {
-    color: #e2e8f0;
+.modal-header h2,
+.modal-header h3 {
+    font-size: 1.15rem;
+    color: var(--text);
+}
+
+.modal-close {
+    background: none;
+    border: none;
+    font-size: 1.25rem;
+    cursor: pointer;
+    color: var(--text-muted);
+    line-height: 1;
+    padding: 4px;
+    border-radius: 4px;
+}
+.modal-close:hover { color: var(--text); background: var(--bg); }
+
+.modal-body {
+    padding: 1rem 1.5rem;
+}
+
+.modal-body p,
+.modal-body li {
+    color: var(--text);
     font-size: 0.95rem;
     line-height: 1.6;
 }
 
-.install-modal .install-agent-name {
+.modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    padding: 1rem 1.5rem 1.5rem;
+}
+
+.install-agent-name {
     font-weight: 600;
     font-size: 1.05rem;
-    color: #a5b4fc;
+    color: var(--accent);
     margin-bottom: 0.5rem;
 }
 
-.install-modal .install-info {
-    color: #cbd5e1;
-    margin-bottom: 1.5rem;
+.install-info {
+    color: var(--text-muted);
 }
 
-.install-modal .install-result {
+.install-progress {
+    padding: 0 1.5rem 1rem;
+}
+
+.progress-bar {
+    width: 100%;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s ease;
+}
+
+.install-result {
     background: rgba(34, 197, 94, 0.1);
     border: 1px solid rgba(34, 197, 94, 0.3);
     border-radius: 8px;
     padding: 1rem;
-    margin: 1rem 0;
-    color: #86efac;
+    margin: 1rem 1.5rem;
+    color: #15803d;
 }
 
-.install-modal .progress-msg {
-    color: #cbd5e1;
+.progress-msg {
+    color: var(--text-muted);
     font-size: 0.9rem;
     margin-top: 0.5rem;
 }
@@ -937,6 +1052,13 @@ body {
     display: flex;
     flex-direction: column;
     gap: 0.4rem;
+}
+
+.detail-header-badges {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
 }
 
 .detail-title {

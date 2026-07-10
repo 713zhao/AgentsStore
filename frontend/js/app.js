@@ -18,6 +18,8 @@ const state = {
     isAuthenticated: false,
 };
 
+let _publishInProgress = false;
+
 // ============================================================
 // API Client
 // ============================================================
@@ -129,8 +131,9 @@ async function signIn(identifier, password) {
         localStorage.setItem("user_id", response.user_id);
         const username = response.username || identifier;
         localStorage.setItem("auth_username", username);
-        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
-        state.currentUser = { id: response.user_id, username };
+        const _isAdmin = !!response.is_maintainer;
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username, isAdmin: _isAdmin, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username, isAdmin: _isAdmin };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -156,8 +159,9 @@ async function signUp(email, password, username) {
         localStorage.setItem("user_id", response.user_id);
         const resolvedUsername = response.username || username;
         localStorage.setItem("auth_username", resolvedUsername);
-        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username: resolvedUsername, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
-        state.currentUser = { id: response.user_id, username: resolvedUsername };
+        const _isAdmin = !!response.is_maintainer;
+        localStorage.setItem("auth_user", JSON.stringify({ userId: response.user_id, username: resolvedUsername, isAdmin: _isAdmin, expiresAt: Date.now() + (response.expires_in || 86400) * 1000 }));
+        state.currentUser = { id: response.user_id, username: resolvedUsername, isAdmin: _isAdmin };
         state.isAuthenticated = true;
         updateAuthUI();
         closeModal();
@@ -310,10 +314,246 @@ function navigateTo(page) {
             // Pre-fill contributors with current user immediately
             const _curUsername = _getCurrentUsername();
             setContributors(_curUsername ? [_curUsername] : ['']);
+            onPublishKindChange();
+        } else if (["skillsPage", "scriptsPage", "mcpServersPage", "hooksPage"].includes(page)) {
+            const section = document.getElementById(page);
+            if (section) loadCatalogItems(section.dataset.kind);
         }
     }
 
     window.scrollTo(0, 0);
+}
+
+// ============================================================
+// Git Catalog Pages
+// ============================================================
+
+const CATALOG_PAGE_BY_KIND = {
+    'skills': 'skillsPage',
+    'scripts': 'scriptsPage',
+    'mcp-servers': 'mcpServersPage',
+    'hooks': 'hooksPage',
+};
+
+// Page the detail view should return to when the Back button is pressed.
+let _detailBackTarget = 'discoverPage';
+
+const CATALOG_LIST_BY_KIND = {
+    'skills': 'skillsCatalogList',
+    'scripts': 'scriptsCatalogList',
+    'mcp-servers': 'mcpServersCatalogList',
+    'hooks': 'hooksCatalogList',
+};
+
+async function loadCatalogItems(kind) {
+    const listId = CATALOG_LIST_BY_KIND[kind];
+    const list = document.getElementById(listId);
+    if (!list) return;
+    list.innerHTML = '<div class="loading inline-loading"><div class="spinner"></div><p>Loading items...</p></div>';
+
+    const input = document.querySelector(`.catalog-search[data-kind="${kind}"]`);
+    const params = new URLSearchParams({ page: '1', limit: '100' });
+    const search = input ? input.value.trim() : '';
+    if (search) params.set('search', search);
+
+    try {
+        const data = await api.get(`/catalog/${encodeURIComponent(kind)}?${params.toString()}`);
+        const items = data.items || [];
+        if (!items.length) {
+            list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching items were found in the indexed catalog branches.</p></div>';
+            return;
+        }
+        list.innerHTML = items.map(renderCatalogItem).join('');
+    } catch (error) {
+        list.innerHTML = `<p class="error-message">Failed to load ${escapeHtml(kind)}: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+function renderCatalogItem(item) {
+    const author = item.author_name || item.author_email || 'Unknown author';
+    const likes = Number(item.like_count) || 0;
+    const comments = Number(item.comment_count) || 0;
+    const id = escapeHtml(item.id);
+    const name = escapeHtml(item.name || 'Unnamed item');
+    const kind = escapeHtml(item.kind || 'catalog');
+    const version = escapeHtml(item.version || 'v01.01.01');
+    const maturityTier = item.maturity_tier || 'personal';
+    const maturityStatus = item.maturity_status || 'new';
+    const shortDesc = escapeHtml(truncateWords(item.description || 'No description available yet.', 30));
+    return `
+<article class="agent-card catalog-card card-status-${escapeHtml(maturityStatus)}" data-catalog-id="${id}" onclick="handleCatalogCardClick(event, '${id}')" style="cursor:pointer;">
+    <div class="agent-card-body">
+        <div class="agent-card-top">
+            ${renderCardMetaRow(kind, maturityStatus, version, maturityTier)}
+            <h3 class="agent-card-name">${name}</h3>
+            <p class="agent-card-author">by ${escapeHtml(author)}</p>
+        </div>
+        <p class="agent-card-desc">${shortDesc}</p>
+    </div>
+    <div class="agent-card-footer">
+        <div class="card-stats">
+            <button class="like-btn" data-id="${id}" data-liked="false" onclick="event.stopPropagation(); toggleCatalogLikeOnCard('${id}', this)" aria-label="${likes} likes">♡ ${likes}</button>
+            <button class="comment-count-btn" onclick="event.stopPropagation(); openCatalogCommentsModal('${id}', '${name}')" aria-label="${comments} comments">💬 ${comments}</button>
+        </div>
+        <div class="card-actions">
+            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); installCatalogItem('${id}', '${name}')">Install</button>
+        </div>
+    </div>
+</article>`;
+}
+
+/** Guard catalog card clicks so inner buttons/links never trigger the detail view. */
+function handleCatalogCardClick(event, itemId) {
+    if (event.target.closest('button, a')) return;
+    showCatalogDetail(itemId);
+}
+
+async function toggleCatalogLikeOnCard(itemId, btn) {
+    if (!state.isAuthenticated) { showModal(); return; }
+    const token = localStorage.getItem('auth_token');
+    const currentlyLiked = btn.dataset.liked === 'true';
+    const action = currentlyLiked ? 'unlike' : 'like';
+    try {
+        const res = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}/like`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ action }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        btn.dataset.liked = data.is_favorite ? 'true' : 'false';
+        btn.textContent = data.is_favorite ? `♥ ${data.like_count}` : `♡ ${data.like_count}`;
+        btn.style.color = data.is_favorite ? '#e74c3c' : '';
+    } catch (error) {
+        showNotification('Could not update like: ' + error.message, 'error');
+    }
+}
+
+async function installCatalogItem(itemId, itemName) {
+    try {
+        const resp = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}/install`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${itemName || 'catalog-item'}.zip`;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        showNotification(`Downloading ${itemName || 'item'}…`, 'success');
+    } catch (error) {
+        showNotification('Install download failed: ' + error.message, 'error');
+    }
+}
+
+function openPublishForKind(kind) {
+    navigateTo('publishPage');
+    const select = document.getElementById('publishKind');
+    if (select) select.value = kind;
+    onPublishKindChange();
+    document.querySelectorAll('.sidebar-link[data-page]').forEach(l => {
+        l.classList.toggle('active', l.getAttribute('data-page') === 'publishPage');
+    });
+}
+
+function onPublishKindChange() {
+    const kind = document.getElementById('publishKind')?.value || 'agents';
+    const isAgent = kind === 'agents';
+    const title = document.querySelector('#publishPage .page-header h1');
+    const nameGroup = document.getElementById('catalogItemNameGroup');
+    const primaryLabel = document.getElementById('primaryFileLabel');
+    const primaryHelp = document.getElementById('primaryFileHelp');
+    const fileInput = document.getElementById('agentFile');
+    const analyzeBtn = document.getElementById('analyzeBtn');
+    const agentFields = document.getElementById('publishFormFields');
+    const catalogActions = document.getElementById('catalogPublishActions');
+    const skillGroup = document.getElementById('skillFilesList')?.closest('.form-group');
+    const toolGroup = document.getElementById('toolFilesList')?.closest('.form-group');
+
+    if (title) title.textContent = isAgent ? 'Publish an Agent' : `Upload ${_catalogKindLabel(kind)}`;
+    if (nameGroup) nameGroup.style.display = isAgent ? 'none' : 'block';
+    if (primaryLabel) primaryLabel.innerHTML = isAgent ? 'Agent File <span style="color:#c0392b">*</span>' : 'Files <span style="color:#c0392b">*</span>';
+    if (primaryHelp) primaryHelp.innerHTML = isAgent
+        ? 'Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code>'
+        : 'Files will be committed under the matching folder in the git branch.';
+    if (fileInput) {
+        fileInput.multiple = !isAgent;
+        fileInput.accept = isAgent ? '.md,.txt,.zip' : '';
+    }
+    if (analyzeBtn) analyzeBtn.style.display = isAgent && fileInput && fileInput.files.length ? 'inline-flex' : 'none';
+    if (agentFields) agentFields.style.display = isAgent && agentFields.style.display === 'block' ? 'block' : 'none';
+    if (catalogActions) catalogActions.style.display = isAgent ? 'none' : 'flex';
+    if (skillGroup) skillGroup.style.display = isAgent ? 'block' : 'none';
+    if (toolGroup) toolGroup.style.display = isAgent ? 'block' : 'none';
+}
+
+function _catalogKindLabel(kind) {
+    return ({
+        'skills': 'Skill',
+        'scripts': 'Script',
+        'mcp-servers': 'MCP-server',
+        'hooks': 'Hook',
+    })[kind] || 'Item';
+}
+
+function getCurrentAuthUser() {
+    if (state.currentUser) return state.currentUser;
+    try {
+        return JSON.parse(localStorage.getItem('auth_user') || sessionStorage.getItem('auth_user') || 'null');
+    } catch (_) {
+        return null;
+    }
+}
+
+function normalizeMaturityStatus(value, fallback = 'new') {
+    const normalized = String(value || '').trim().toLowerCase();
+    return ['new', 'trial', 'ready'].includes(normalized) ? normalized : fallback;
+}
+
+function normalizeMaturityTier(value, fallback = 'personal') {
+    const normalized = String(value || '').trim().toLowerCase();
+    return ['certified', 'personal'].includes(normalized) ? normalized : fallback;
+}
+
+function maturityTierShortLabel(tier) {
+    return normalizeMaturityTier(tier) === 'certified' ? 'C' : 'P';
+}
+
+function renderMaturityBadges(tier, status) {
+    const normalizedTier = normalizeMaturityTier(tier);
+    const normalizedStatus = normalizeMaturityStatus(status, normalizedTier === 'certified' ? 'ready' : 'new');
+    return `<div class="maturity-badges-row">
+        <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(maturityTierShortLabel(normalizedTier))}</span>
+        <span class="badge maturity-status badge-${normalizedStatus}">${escapeHtml(normalizedStatus)}</span>
+    </div>`;
+}
+
+function renderCardMetaRow(categoryLabel, status, version, tier) {
+    const normalizedTier = normalizeMaturityTier(tier);
+    const normalizedStatus = normalizeMaturityStatus(status, normalizedTier === 'certified' ? 'ready' : 'new');
+    const safeCategory = escapeHtml(categoryLabel || 'general');
+    const safeVersion = escapeHtml(version || 'v01.01.01');
+    return `<div class="card-meta-row">
+        <div class="card-meta-left">
+            <span class="category badge">${safeCategory}</span>
+            <span class="badge maturity-status badge-${normalizedStatus}">${escapeHtml(normalizedStatus)}</span>
+            <span class="badge version-badge">${safeVersion}</span>
+        </div>
+        <div class="card-meta-right">
+            <span class="badge maturity-tier badge-${normalizedTier}">${escapeHtml(maturityTierShortLabel(normalizedTier))}</span>
+        </div>
+    </div>`;
+}
+
+function canEditCatalogItem(item) {
+    const user = getCurrentAuthUser();
+    if (!user) return false;
+    if (user.isAdmin) return true;
+    const branch = String(item?.branch || '').trim().toLowerCase();
+    const username = String(user.username || '').trim().toLowerCase();
+    return !!(branch && username && branch === `personal/${username}`);
 }
 
 // ============================================================
@@ -452,6 +692,7 @@ function _renderMarkdownInSpa(md) {
 
 /** Open the detail view for an agent within the SPA. */
 async function showAgentDetail(agentId) {
+    _detailBackTarget = 'discoverPage';
     navigateTo('agentDetailPage');
     const container = document.getElementById('agentDetailContent');
     if (!container) return;
@@ -474,25 +715,36 @@ async function showAgentDetail(agentId) {
             : '';
         const liked = false; // default; we don't have per-user state on load
         const likes = Number(a.like_count) || 0;
+        const maturityBadges = renderMaturityBadges(a.maturity_tier || 'personal', a.maturity_status || 'new');
+        const adminEditBtn = isAdminUser()
+            ? `<button class="btn btn-sm btn-secondary" onclick="openCatalogEditForAgent('${_e(a.id)}')">✏️ Edit</button>
+      <button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateFromAgent('${_e(a.id)}')" title="Analyze files and regenerate the description">🤖 AI Gen</button>`
+            : '';
 
         container.innerHTML = `
 <div class="detail-view">
   <div class="detail-header">
     <div class="detail-header-main">
       <h1 class="detail-title">${_e(a.name || '')}</h1>
-      ${a.category ? `<span class="category badge">${_e(a.category)}</span>` : ''}
+            <div class="detail-header-badges">
+                ${a.category ? `<span class="category badge">${_e(a.category)}</span>` : ''}
+                <span class="badge version-badge">${_e(a.current_version || 'v01.01.01')}</span>
+            </div>
+            ${maturityBadges}
     </div>
     <div class="detail-header-actions">
       <button class="btn btn-primary" onclick="installAgent('${_e(a.id)}', '${_e(a.name)}')">Install</button>
       <button id="spaLikeBtn" class="like-btn" data-id="${_e(a.id)}" data-liked="false"
         onclick="toggleLikeOnCard('${_e(a.id)}', this)">♡ ${likes}</button>
       ${repoHtml}
+      ${adminEditBtn}
     </div>
   </div>
 
   <div class="detail-meta">
     ${contributors ? `<span class="detail-meta-item">👤 ${contributors}</span>` : ''}
     ${a.category ? `<span class="detail-meta-item">🏷 ${_e(a.category)}</span>` : ''}
+        <span class="detail-meta-item">🚦 ${_e(normalizeMaturityTier(a.maturity_tier || 'personal'))} · ${_e(normalizeMaturityStatus(a.maturity_status || 'new'))}</span>
     ${a.license ? `<span class="detail-meta-item">📄 ${_e(a.license)}</span>` : ''}
   </div>
 
@@ -534,6 +786,338 @@ async function showAgentDetail(agentId) {
     } catch (err) {
         console.error('Failed to load agent detail:', err);
         container.innerHTML = '<p class="error-message">Failed to load agent details. Please try again.</p>';
+    }
+}
+
+async function showCatalogDetail(itemId) {
+    navigateTo('agentDetailPage');
+    const container = document.getElementById('agentDetailContent');
+    if (!container) return;
+    container.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading…</p></div>';
+
+    try {
+        const token = localStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { container.innerHTML = '<p class="error-message">Item not found.</p>'; return; }
+        const item = await r.json();
+
+        const _e = (s) => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        // Remember which catalog page to return to when Back is pressed
+        _detailBackTarget = CATALOG_PAGE_BY_KIND[item.kind] || 'discoverPage';
+        const author = item.author_name || item.author_email || 'Unknown author';
+        const likes = Number(item.like_count) || 0;
+        const idArg = JSON.stringify(item.id || '');
+        const nameArg = JSON.stringify(item.name || 'Unnamed item');
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        const tagsHtml = tags.length
+            ? `<div class="detail-tags">${tags.map(t => `<span class="badge">${_e(t)}</span>`).join(' ')}</div>`
+            : '';
+        const contentHtml = item.content
+            ? _renderMarkdownInSpa(item.content)
+            : '<p style="color:var(--text-muted);font-style:italic">No content preview available.</p>';
+        const contributorsList = Array.isArray(item.contributors)
+            ? item.contributors.map(c => typeof c === 'string' ? c : (c && (c.name || c.email) || '')).filter(Boolean)
+            : [];
+        const contributorsHtml = contributorsList.length
+            ? `<span class="detail-meta-item">👥 ${_e(contributorsList.join(', '))}</span>`
+            : '';
+        const canEdit = canEditCatalogItem(item);
+        const maturityBadges = renderMaturityBadges(item.maturity_tier || 'personal', item.maturity_status || 'new');
+        const editBtn = canEdit
+            ? `<button class="btn btn-sm btn-secondary" onclick='openCatalogEdit(${idArg})'>✏️ Edit</button>`
+            : '';
+        const aiBtn = isAdminUser()
+            ? `<button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick='aiGenerateFromDetail(${idArg})' title="Analyze files and regenerate the description">🤖 AI Gen</button>`
+            : '';
+
+        container.innerHTML = `
+<div class="detail-view">
+  <div class="detail-header">
+    <div class="detail-header-main">
+      <h1 class="detail-title">${_e(item.name || '')}</h1>
+            <div class="detail-header-badges">
+                <span class="category badge">${_e(item.kind || 'catalog')}</span>
+                <span class="badge version-badge">${_e(item.version || 'v01.01.01')}</span>
+            </div>
+            ${maturityBadges}
+    </div>
+    <div class="detail-header-actions">
+      <button class="btn btn-primary" onclick='installCatalogItem(${idArg}, ${nameArg})'>Install</button>
+      <button id="spaLikeBtn" class="like-btn" data-id="${_e(item.id)}" data-liked="false"
+        onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
+      <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>
+            ${editBtn}
+            ${aiBtn}
+    </div>
+  </div>
+
+  <div class="detail-meta">
+    <span class="detail-meta-item">👤 ${_e(author)}</span>
+    ${contributorsHtml}
+    ${item.category ? `<span class="detail-meta-item">🏷 ${_e(item.category)}</span>` : ''}
+        <span class="detail-meta-item">🚦 ${_e(normalizeMaturityTier(item.maturity_tier || 'personal'))} · ${_e(normalizeMaturityStatus(item.maturity_status || 'new'))}</span>
+    <span class="detail-meta-item">📦 ${_e(item.kind || 'catalog')}</span>
+    ${item.git_path ? `<span class="detail-meta-item">📁 ${_e(item.git_path)}</span>` : ''}
+  </div>
+
+  <section class="detail-section">
+    <h2>Description</h2>
+    <p>${_e(item.description || 'No description available yet.')}</p>
+    ${tagsHtml}
+  </section>
+
+  <section class="detail-section">
+    <h2>Details</h2>
+    <div class="detail-manual">${contentHtml}</div>
+  </section>
+</div>`;
+    } catch (err) {
+        console.error('Failed to load catalog detail:', err);
+        container.innerHTML = '<p class="error-message">Failed to load details. Please try again.</p>';
+    }
+}
+
+// ============================================================
+// Admin editing (maintainers only) — edit catalog items on main branch
+// ============================================================
+
+/** True if the currently signed-in user is an admin/maintainer. */
+function isAdminUser() {
+    if (state.currentUser && state.currentUser.isAdmin) return true;
+    try {
+        const _au = JSON.parse(localStorage.getItem('auth_user') || sessionStorage.getItem('auth_user') || 'null');
+        return !!(_au && _au.isAdmin);
+    } catch (_) { return false; }
+}
+
+let _editingCatalogItem = null;
+
+/** Open the admin edit modal for a catalog item, prefilled from its detail. */
+async function openCatalogEdit(itemId) {
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { showNotification('Could not load item for editing.', 'error'); return; }
+        const item = await r.json();
+        _showCatalogEditModal(item);
+    } catch (err) {
+        console.error('openCatalogEdit failed:', err);
+        showNotification('Could not open editor.', 'error');
+    }
+}
+
+/** Open the admin edit modal for an agent by resolving its catalog item. */
+async function openCatalogEditForAgent(agentId) {
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/agent/${encodeURIComponent(agentId)}`, { headers });
+        if (r.status === 404) {
+            showNotification('This agent is not backed by a git catalog item and cannot be edited on main.', 'error');
+            return;
+        }
+        if (!r.ok) { showNotification('Could not load agent for editing.', 'error'); return; }
+        const item = await r.json();
+        _showCatalogEditModal(item);
+    } catch (err) {
+        console.error('openCatalogEditForAgent failed:', err);
+        showNotification('Could not open editor.', 'error');
+    }
+}
+
+function _showCatalogEditModal(item) {
+    _editingCatalogItem = item;
+    const modal = document.getElementById('catalogEditModal');
+    if (!modal) { showNotification('Editor UI is unavailable.', 'error'); return; }
+    const adminMode = isAdminUser();
+    document.getElementById('catalogEditName').value = item.name || '';
+    document.getElementById('catalogEditDescription').value = item.description || '';
+    document.getElementById('catalogEditContent').value = item.content || '';
+    const catEl = document.getElementById('catalogEditCategory');
+    if (catEl) catEl.value = item.category || '';
+    const authEl = document.getElementById('catalogEditAuthors');
+    if (authEl) authEl.value = _contributorsToText(item.contributors);
+    const maturityEl = document.getElementById('catalogEditMaturityStatus');
+    if (maturityEl) maturityEl.value = normalizeMaturityStatus(item.maturity_status, item.maturity_tier === 'certified' ? 'ready' : 'new');
+    const meta = document.getElementById('catalogEditMeta');
+    if (meta) meta.textContent = `${item.kind || 'catalog'} · ${item.branch || 'main'}${item.git_path ? ' · ' + item.git_path : ''}`;
+    ['catalogEditName', 'catalogEditDescription', 'catalogEditContent', 'catalogEditCategory', 'catalogEditAuthors'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !adminMode;
+    });
+    const aiBtn = document.getElementById('catalogEditAiBtn');
+    if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
+    const saveBtn = document.getElementById('catalogEditSaveBtn');
+    if (saveBtn) saveBtn.textContent = adminMode ? 'Save to branch' : 'Save status';
+    modal.style.display = 'flex';
+}
+
+/** Convert a contributors array (strings or {name}) into a comma-separated string. */
+function _contributorsToText(contributors) {
+    if (!Array.isArray(contributors)) return '';
+    return contributors
+        .map(c => (typeof c === 'string' ? c : (c && (c.name || c.email) || '')))
+        .filter(Boolean)
+        .join(', ');
+}
+
+function closeCatalogEditModal() {
+    const modal = document.getElementById('catalogEditModal');
+    if (modal) modal.style.display = 'none';
+    _editingCatalogItem = null;
+}
+
+/** Save admin edits: PUT /catalog/{id}, which commits content to the main branch. */
+async function submitCatalogEdit(evt) {
+    if (evt && evt.preventDefault) evt.preventDefault();
+    if (!_editingCatalogItem) return;
+    const itemId = _editingCatalogItem.id;
+    const name = document.getElementById('catalogEditName').value.trim();
+    const description = document.getElementById('catalogEditDescription').value.trim();
+    const content = document.getElementById('catalogEditContent').value;
+    const category = (document.getElementById('catalogEditCategory') || {}).value || '';
+    const authorsRaw = (document.getElementById('catalogEditAuthors') || {}).value || '';
+    const maturityStatus = (document.getElementById('catalogEditMaturityStatus') || {}).value || 'new';
+    const contributors = authorsRaw.split(',').map(s => s.trim()).filter(Boolean);
+    const saveBtn = document.getElementById('catalogEditSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ name, description, content, category: category.trim(), contributors, maturity_status: maturityStatus }),
+        });
+        if (!r.ok) {
+            let msg = 'Save failed.';
+            try { const b = await r.json(); if (b.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail); } catch (_) {}
+            showNotification(msg, 'error');
+            return;
+        }
+        const updated = await r.json();
+        closeCatalogEditModal();
+        showNotification('Saved successfully.', 'success');
+        // Refresh the detail view
+        if (updated && updated.id) showCatalogDetail(updated.id);
+    } catch (err) {
+        console.error('submitCatalogEdit failed:', err);
+        showNotification('Save failed: ' + err.message, 'error');
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = isAdminUser() ? 'Save to branch' : 'Save status'; }
+    }
+}
+
+/**
+ * AI-generate a fresh description by analyzing the item's files.
+ * When the edit modal is open, fills the description field (save=false).
+ * Otherwise (called from the detail page) generates + saves, then reloads (save=true).
+ */
+let _aiGenTargetItem = null;
+let _aiGenInProgress = false;
+
+/** Toggle the busy state for all AI Gen buttons (disable + show progress label). */
+function _setAiGenBusy(busy) {
+    _aiGenInProgress = busy;
+    ['catalogEditAiBtn', 'detailAiGenBtn'].forEach(id => {
+        const b = document.getElementById(id);
+        if (!b) return;
+        b.disabled = busy;
+        if (busy) {
+            if (b.dataset._label === undefined) b.dataset._label = b.textContent;
+            b.textContent = '🤖 Generating…';
+        } else if (b.dataset._label !== undefined) {
+            b.textContent = b.dataset._label;
+            delete b.dataset._label;
+        }
+    });
+}
+
+async function aiGenerateDescription(save, reloadFn) {
+    const item = _editingCatalogItem || _aiGenTargetItem;
+    if (!item) { showNotification('No item selected.', 'error'); return; }
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    // Guard against concurrent/double clicks (used when called directly from the modal button).
+    const _ownBusy = !_aiGenInProgress;
+    if (_ownBusy) _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(item.id)}/generate-description?save=${save ? 'true' : 'false'}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+        });
+        if (!r.ok) {
+            let msg = 'AI generation failed.';
+            try { const b = await r.json(); if (b.detail) msg = typeof b.detail === 'string' ? b.detail : JSON.stringify(b.detail); } catch (_) {}
+            showNotification(msg, 'error');
+            return;
+        }
+        const result = await r.json();
+        const desc = (result && result.description) || '';
+        if (!desc) { showNotification('AI returned no description.', 'error'); return; }
+        if (!save) {
+            const descEl = document.getElementById('catalogEditDescription');
+            if (descEl) descEl.value = desc;
+            showNotification('AI description generated — review and Save.', 'success');
+        } else {
+            showNotification('AI description generated and saved.', 'success');
+            if (typeof reloadFn === 'function') reloadFn();
+            else showCatalogDetail(item.id);
+        }
+    } catch (err) {
+        console.error('aiGenerateDescription failed:', err);
+        showNotification('AI generation failed: ' + err.message, 'error');
+    } finally {
+        if (_ownBusy) _setAiGenBusy(false);
+    }
+}
+
+/** Trigger AI generation directly from the detail page (fetches item first). */
+async function aiGenerateFromDetail(itemId) {
+    if (_aiGenInProgress) return;
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`, { headers });
+        if (!r.ok) { showNotification('Could not load item.', 'error'); return; }
+        _aiGenTargetItem = await r.json();
+        await aiGenerateDescription(true);
+    } finally {
+        _aiGenTargetItem = null;
+        _setAiGenBusy(false);
+    }
+}
+
+/** Trigger AI generation for an agent (resolves its catalog item first). */
+async function aiGenerateFromAgent(agentId) {
+    if (_aiGenInProgress) return;
+    if (!isAdminUser()) { showNotification('Admin privileges required.', 'error'); return; }
+    _setAiGenBusy(true);
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+        const r = await fetch(`${API_BASE_URL}/catalog/agent/${encodeURIComponent(agentId)}`, { headers });
+        if (r.status === 404) {
+            showNotification('This agent is not backed by a git catalog item.', 'error');
+            return;
+        }
+        if (!r.ok) { showNotification('Could not load agent.', 'error'); return; }
+        const item = await r.json();
+        _aiGenTargetItem = item;
+        // Save + reload the agent detail (not the catalog detail).
+        await aiGenerateDescription(true, () => showAgentDetail(agentId));
+    } finally {
+        _aiGenTargetItem = null;
+        _setAiGenBusy(false);
     }
 }
 
@@ -741,6 +1325,7 @@ async function editAgent(agentId) {
         document.getElementById('editAgentDescription').value = agent.description || '';
         document.getElementById('editAgentCategory').value = agent.category || '';
         document.getElementById('editAgentRepo').value = agent.repository_url || '';
+        document.getElementById('editAgentMaturityStatus').value = normalizeMaturityStatus(agent.maturity_status, agent.maturity_tier === 'certified' ? 'ready' : 'new');
 
         const modal = document.getElementById('editAgentModal');
         modal.style.display = 'flex';
@@ -761,6 +1346,7 @@ async function submitEditAgent(event) {
         description: document.getElementById('editAgentDescription').value.trim() || null,
         category: document.getElementById('editAgentCategory').value || null,
         repository_url: document.getElementById('editAgentRepo').value.trim() || null,
+        maturity_status: document.getElementById('editAgentMaturityStatus').value || 'new',
     };
     try {
         const token = localStorage.getItem('auth_token');
@@ -788,9 +1374,11 @@ async function submitEditAgent(event) {
 // ============================================================
 
 let _commentsAgentId = null;
+let _commentsResourceType = 'agent';
 
 async function openCommentsModal(agentId, agentName) {
     _commentsAgentId = agentId;
+    _commentsResourceType = 'agent';
     document.getElementById('commentsModalTitle').textContent = `Comments — ${agentName}`;
     document.getElementById('commentContent').value = '';
     document.getElementById('commentsModal').style.display = 'flex';
@@ -802,16 +1390,34 @@ async function openCommentsModal(agentId, agentName) {
     await loadComments(agentId);
 }
 
+async function openCatalogCommentsModal(itemId, itemName) {
+    _commentsAgentId = itemId;
+    _commentsResourceType = 'catalog';
+    document.getElementById('commentsModalTitle').textContent = `Comments — ${itemName}`;
+    document.getElementById('commentContent').value = '';
+    document.getElementById('commentsModal').style.display = 'flex';
+
+    const isLoggedIn = !!localStorage.getItem('auth_token');
+    document.getElementById('commentForm').style.display = isLoggedIn ? 'block' : 'none';
+    document.getElementById('commentsLoginPrompt').style.display = isLoggedIn ? 'none' : 'block';
+
+    await loadComments(itemId);
+}
+
 function closeCommentsModal() {
     document.getElementById('commentsModal').style.display = 'none';
     _commentsAgentId = null;
+    _commentsResourceType = 'agent';
 }
 
 async function loadComments(agentId) {
     const list = document.getElementById('commentsList');
     list.innerHTML = '<p class="comments-loading">Loading comments…</p>';
     try {
-        const res = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(agentId)}/comments`);
+        const endpoint = _commentsResourceType === 'catalog'
+            ? `${API_BASE_URL}/catalog/${encodeURIComponent(agentId)}/comments`
+            : `${API_BASE_URL}/agents/${encodeURIComponent(agentId)}/comments`;
+        const res = await fetch(endpoint);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const comments = await res.json();
         if (comments.length === 0) {
@@ -839,7 +1445,10 @@ async function submitComment(event) {
     if (!content) return;
     try {
         const token = localStorage.getItem('auth_token');
-        const res = await fetch(`${API_BASE_URL}/agents/${encodeURIComponent(_commentsAgentId)}/comments`, {
+        const endpoint = _commentsResourceType === 'catalog'
+            ? `${API_BASE_URL}/catalog/${encodeURIComponent(_commentsAgentId)}/comments`
+            : `${API_BASE_URL}/agents/${encodeURIComponent(_commentsAgentId)}/comments`;
+        const res = await fetch(endpoint, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
@@ -854,7 +1463,9 @@ async function submitComment(event) {
         document.getElementById('commentContent').value = '';
         await loadComments(_commentsAgentId);
         // Update the comment count button on the agent card immediately
-        const _card = document.querySelector(`[data-agent-id="${_commentsAgentId}"]`);
+        const _card = _commentsResourceType === 'catalog'
+            ? document.querySelector(`[data-catalog-id="${_commentsAgentId}"]`)
+            : document.querySelector(`[data-agent-id="${_commentsAgentId}"]`);
         if (_card) {
             const _btn = _card.querySelector('.comment-count-btn');
             if (_btn) {
@@ -863,8 +1474,10 @@ async function submitComment(event) {
                 _btn.setAttribute('aria-label', `${_cur + 1} comments`);
             }
         }
-        const _agentIdx = state.agents.findIndex(a => String(a.id) === String(_commentsAgentId));
-        if (_agentIdx !== -1) state.agents[_agentIdx].comment_count = (state.agents[_agentIdx].comment_count || 0) + 1;
+        if (_commentsResourceType === 'agent') {
+            const _agentIdx = state.agents.findIndex(a => String(a.id) === String(_commentsAgentId));
+            if (_agentIdx !== -1) state.agents[_agentIdx].comment_count = (state.agents[_agentIdx].comment_count || 0) + 1;
+        }
     } catch (err) {
         showNotification('Failed to post comment: ' + err.message, 'error');
     }
@@ -876,6 +1489,8 @@ async function submitComment(event) {
 
 /** Show/hide the Analyze button whenever the agent file input changes */
 function onAgentFileChange(file) {
+    const kind = document.getElementById('publishKind')?.value || 'agents';
+    if (kind !== 'agents') return;
     const btn = document.getElementById('analyzeBtn');
     if (btn) btn.style.display = file ? 'inline-flex' : 'none';
     // Reset analysis status when a new file is chosen
@@ -884,174 +1499,59 @@ function onAgentFileChange(file) {
     document.getElementById('publishFormFields').style.display = 'none';
 }
 
-/** Update display of selected skill files */
-/** Get folder name from skill files (webkitdirectory) */
-function _getSkillFolderName() {
-    const input = document.getElementById('skillFiles');
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return null;
-    // Folder name is the first path component
-    const firstPath = files[0].webkitRelativePath || '';
-    const folderName = firstPath.split('/')[0];
-    return folderName || null;
+/** Add a new skill file row */
+function addSkillFileRow() {
+    const list = document.getElementById('skillFilesList');
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = `<input type="file" class="skill-file-input" accept=".md,.txt">
+        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
+    list.appendChild(row);
 }
 
-/** Get folder name from tool files (webkitdirectory) */
-function _getToolFolderName() {
-    const input = document.getElementById('toolFiles');
-    const files = Array.from(input.files || []);
-    if (files.length === 0) return null;
-    // Folder name is the first path component
-    const firstPath = files[0].webkitRelativePath || '';
-    const folderName = firstPath.split('/')[0];
-    return folderName || null;
+/** Add a new tool file row */
+function addToolFileRow() {
+    const list = document.getElementById('toolFilesList');
+    const row = document.createElement('div');
+    row.className = 'file-row';
+    row.innerHTML = `<input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
+        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
+    list.appendChild(row);
 }
 
-function updateSkillFilesDisplay() {
-    const input = document.getElementById('skillFiles');
-    const display = document.getElementById('skillFilesSelected');
-    const files = Array.from(input.files || []);
-    
-    if (files.length === 0) {
-        display.textContent = '';
+/** Remove a file row; keep at least one empty row */
+function removeFileRow(btn) {
+    const list = btn.closest('div[id]') || btn.closest('.file-row').parentElement;
+    const row = btn.closest('.file-row');
+    if (list.querySelectorAll('.file-row').length > 1) {
+        row.remove();
     } else {
-        const folderName = _getSkillFolderName();
-        const count = files.length;
-        display.innerHTML = `<strong>Folder:</strong> ${folderName} <span style="color:var(--text-muted)">(${count} file${count !== 1 ? 's' : ''})</span> <button type="button" class="btn-link" onclick="clearSkillFiles();" style="margin-left:8px">Clear</button>`;
+        row.querySelector('input').value = '';
     }
 }
 
-/** Update display of selected tool files */
-function updateToolFilesDisplay() {
-    const input = document.getElementById('toolFiles');
-    const display = document.getElementById('toolFilesSelected');
-    const files = Array.from(input.files || []);
-    
-    if (files.length === 0) {
-        display.textContent = '';
-    } else {
-        const folderName = _getToolFolderName();
-        const count = files.length;
-        display.innerHTML = `<strong>Folder:</strong> ${folderName} <span style="color:var(--text-muted)">(${count} file${count !== 1 ? 's' : ''})</span> <button type="button" class="btn-link" onclick="clearToolFiles();" style="margin-left:8px">Clear</button>`;
-    }
-}
-
-/** Clear skill files and update display */
-function clearSkillFiles() {
-    document.getElementById('skillFiles').value = '';
-    updateSkillFilesDisplay();
-    checkAndShowFormFields();
-}
-
-/** Clear tool files and update display */
-function clearToolFiles() {
-    document.getElementById('toolFiles').value = '';
-    updateToolFilesDisplay();
-    checkAndShowFormFields();
-}
-
-/** Check if any files are selected and show appropriate UI */
-function checkAndShowFormFields() {
-    const agentFile = document.getElementById('agentFile');
-    const skillFiles = _getSkillFiles();
-    const toolFiles = _getToolFiles();
-    
-    const hasAgentFile = agentFile && agentFile.files && agentFile.files[0];
-    const hasSkillOrTools = skillFiles.length > 0 || toolFiles.length > 0;
-    const hasAnyFile = hasAgentFile || hasSkillOrTools;
-    
-    const fieldsEl = document.getElementById('publishFormFields');
-    const analyzeBtn = document.getElementById('analyzeBtn');
-    
-    if (!hasAnyFile) {
-        // No files selected - hide everything
-        fieldsEl.style.display = 'none';
-        if (analyzeBtn) analyzeBtn.style.display = 'none';
-    } else {
-        // Files selected - always show Analyze button, hide form until analysis
-        if (analyzeBtn) analyzeBtn.style.display = 'inline-block';
-        fieldsEl.style.display = 'none';
-    }
-}
-
-// Setup event listeners for file inputs
-document.addEventListener('DOMContentLoaded', () => {
-    const agentFileInput = document.getElementById('agentFile');
-    const skillFilesInput = document.getElementById('skillFiles');
-    const toolFilesInput = document.getElementById('toolFiles');
-    
-    if (agentFileInput) {
-        agentFileInput.addEventListener('change', () => {
-            checkAndShowFormFields();
-        });
-    }
-    if (skillFilesInput) {
-        skillFilesInput.addEventListener('change', () => {
-            updateSkillFilesDisplay();
-            checkAndShowFormFields();
-        });
-    }
-    if (toolFilesInput) {
-        toolFilesInput.addEventListener('change', () => {
-            updateToolFilesDisplay();
-            checkAndShowFormFields();
-        });
-    }
-});
-
-/** Collect all attached skill files from folder (webkitdirectory) */
+/** Collect all attached skill files (non-empty inputs) */
 function _getSkillFiles() {
-    const input = document.getElementById('skillFiles');
-    const allFiles = Array.from(input.files || []);
-    // Only include files that are 1 level deep under the folder
-    const folderName = _getSkillFolderName();
-    if (!folderName) return [];
-    return allFiles.filter(f => {
-        const pathParts = (f.webkitRelativePath || '').split('/');
-        return pathParts.length === 2; // folderName/filename
-    });
+    return Array.from(document.querySelectorAll('#skillFilesList .skill-file-input'))
+        .map(i => i.files && i.files[0]).filter(Boolean);
 }
 
-/** Collect all attached tool files from folder (webkitdirectory) */
+/** Collect all attached tool files (non-empty inputs) */
 function _getToolFiles() {
-    const input = document.getElementById('toolFiles');
-    const allFiles = Array.from(input.files || []);
-    // Only include files that are 1 level deep under the folder
-    const folderName = _getToolFolderName();
-    if (!folderName) return [];
-    return allFiles.filter(f => {
-        const pathParts = (f.webkitRelativePath || '').split('/');
-        return pathParts.length === 2; // folderName/filename
-    });
+    return Array.from(document.querySelectorAll('#toolFilesList .tool-file-input'))
+        .map(i => i.files && i.files[0]).filter(Boolean);
 }
 
 /** Called by the Analyze button — sends all files to /api/agents/analyze */
 async function triggerAnalysis() {
     const agentFileInput = document.getElementById('agentFile');
-    const skillFiles = _getSkillFiles();
-    const toolFiles = _getToolFiles();
-    
-    const agentFile = agentFileInput && agentFileInput.files && agentFileInput.files[0];
-    
-    // Check if any file is selected
-    if (!agentFile && skillFiles.length === 0 && toolFiles.length === 0) {
-        showNotification('Please select at least an agent file, skill folder, or tool folder.', 'error');
-        return;
-    }
-    
-    // Determine file type for categorization
-    let fileType = 'agent'; // Default
-    if (!agentFile && skillFiles.length > 0 && toolFiles.length === 0) {
-        fileType = 'skill';
-    } else if (!agentFile && toolFiles.length > 0 && skillFiles.length === 0) {
-        fileType = 'tool';
-    }
-    
-    await analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType);
+    const file = agentFileInput && agentFileInput.files && agentFileInput.files[0];
+    if (!file) { showNotification('Please select an agent file first.', 'error'); return; }
+    await analyzeAgentFile(file);
 }
 
 /** Sends agent + skill + tool files to /api/agents/analyze for LLM analysis */
-async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
+async function analyzeAgentFile(file) {
     const statusEl = document.getElementById('analyzeStatus');
     const fieldsEl = document.getElementById('publishFormFields');
     const btnSpinner = document.getElementById('analyzeBtnSpinner');
@@ -1063,11 +1563,9 @@ async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
     if (btnSpinner) btnSpinner.style.display = 'inline-block';
 
     const formData = new FormData();
-    if (agentFile) {
-        formData.append('agent_file', agentFile);
-    }
-    skillFiles.forEach(f => formData.append('skill_files', f));
-    toolFiles.forEach(f => formData.append('tool_files', f));
+    formData.append('agent_file', file);
+    _getSkillFiles().forEach(f => formData.append('skill_files', f));
+    _getToolFiles().forEach(f => formData.append('tool_files', f));
 
     const token = localStorage.getItem('auth_token');
     const headers = {};
@@ -1080,27 +1578,17 @@ async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
         if (!response.ok) throw new Error(await response.text() || `HTTP ${response.status}`);
         const data = await response.json();
 
-        // Generate fallback name based on file type and first file
-        let fallbackName = '';
-        if (agentFile) {
-            const _rawFallback = agentFile.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
-                .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
-            fallbackName = /agent$/i.test(_rawFallback) ? _rawFallback : (_rawFallback + ' Agent');
-        } else if (skillFiles && skillFiles[0]) {
-            fallbackName = skillFiles[0].webkitRelativePath.split('/')[0] + ' Skills';
-        } else if (toolFiles && toolFiles[0]) {
-            fallbackName = toolFiles[0].webkitRelativePath.split('/')[0] + ' Tools';
-        }
-
-        // Name: LLM > fallback
+        // Name: LLM > manual heading > filename
+        const _rawFallback = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+        const fallbackName = /agent$/i.test(_rawFallback) ? _rawFallback : (_rawFallback + ' Agent');
         const _SKIP_NAMES = new Set(['role','instructions','overview','context','guidelines','background','description','prompt']);
         let _llmName = (data.name || '').trim();
         if (!_llmName || _SKIP_NAMES.has(_llmName.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) {
             const _m = (data.manual || '').match(/^#\s+(.+)$/m);
             if (_m) { const _c = _m[1].trim().substring(0,74); if (_c && !_SKIP_NAMES.has(_c.replace(/\s*agent\s*$/i,'').trim().toLowerCase())) _llmName = _c; }
         }
-        if (_llmName && !/agent$/i.test(_llmName) && fileType === 'agent') _llmName = (_llmName + ' Agent').substring(0,80);
-        
+        if (_llmName && !/agent$/i.test(_llmName)) _llmName = (_llmName + ' Agent').substring(0,80);
         document.getElementById('agentName').value = _llmName || fallbackName;
         document.getElementById('agentDescription').value = data.description || '';
         const manualEl = document.getElementById('agentManual');
@@ -1113,8 +1601,7 @@ async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
         const _llmContribs = Array.isArray(data.contributors) ? data.contributors.filter(c => c && c !== _curUser) : [];
         setContributors(_curUser ? [_curUser, ..._llmContribs] : (_llmContribs.length > 0 ? _llmContribs : ['']));
 
-        // Handle validation and display based on file type
-        if (!data.is_valid_vscode_agent && fileType === 'agent') {
+        if (!data.is_valid_vscode_agent) {
             statusEl.className = 'analyze-status warning';
             const reason = data.validation_message ? ` Reason: ${data.validation_message}` : '';
             statusEl.innerHTML = `<strong>⚠️ This file may not be a VS Code agent.</strong>${reason}
@@ -1123,30 +1610,19 @@ async function analyzeAgentFile(agentFile, skillFiles, toolFiles, fileType) {
                     <button type="button" class="btn btn-sm btn-ghost" onclick="resetPublishForm()">Choose Another File</button>
                 </div>`;
         } else {
-            const typeLabel = fileType === 'skill' ? 'Skills' : (fileType === 'tool' ? 'Tools' : 'Agent');
             statusEl.className = 'analyze-status success';
-            statusEl.innerHTML = `✓ ${typeLabel} detected. Fields have been auto-filled — review and publish.`;
+            statusEl.innerHTML = '✓ Valid VS Code agent detected. Fields have been auto-filled — review and publish.';
             fieldsEl.style.display = 'block';
         }
     } catch (err) {
         console.error('Analyze failed:', err);
         statusEl.className = 'analyze-status error';
-        statusEl.innerHTML = '⚠️ Could not analyze files automatically. Please fill in the fields manually.';
-        
-        // Generate fallback name for error case
-        let fallbackName = '';
-        if (agentFile) {
-            const _rawFb = agentFile.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
-                .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
-            fallbackName = /agent$/i.test(_rawFb) ? _rawFb : (_rawFb + ' Agent');
-        } else if (skillFiles && skillFiles[0]) {
-            fallbackName = skillFiles[0].webkitRelativePath.split('/')[0] + ' Skills';
-        } else if (toolFiles && toolFiles[0]) {
-            fallbackName = toolFiles[0].webkitRelativePath.split('/')[0] + ' Tools';
-        }
-        
+        statusEl.innerHTML = '⚠️ Could not analyze file automatically. Please fill in the fields manually.';
+        const _rawFb = file.name.replace(/\.(md|zip)$/i,'').replace(/[-_]/g,' ')
+            .replace(/\b\w/g,c=>c.toUpperCase()).substring(0,74);
+        const _fb = /agent$/i.test(_rawFb) ? _rawFb : (_rawFb + ' Agent');
         const nameInput = document.getElementById('agentName');
-        if (nameInput && !nameInput.value) nameInput.value = fallbackName;
+        if (nameInput && !nameInput.value) nameInput.value = _fb;
         fieldsEl.style.display = 'block';
     } finally {
         if (btnSpinner) btnSpinner.style.display = 'none';
@@ -1161,110 +1637,13 @@ function confirmNonAgentPublish() {
     document.getElementById('publishFormFields').style.display = 'block';
 }
 
-/** Check if skill or tool folder name already exists in database */
-async function checkFolderNamesInDatabase(skillFolderName, toolFolderName) {
-    const results = { skillExists: false, toolExists: false };
-    
-    try {
-        // Check skill folder name
-        if (skillFolderName) {
-            const skillCheck = await fetch(
-                `${API_BASE_URL}/agents/check-folder-name?folder_type=skill&folder_name=${encodeURIComponent(skillFolderName)}`
-            );
-            if (skillCheck.ok) {
-                const skillData = await skillCheck.json();
-                results.skillExists = skillData.exists;
-            }
-        }
-        
-        // Check tool folder name
-        if (toolFolderName) {
-            const toolCheck = await fetch(
-                `${API_BASE_URL}/agents/check-folder-name?folder_type=tool&folder_name=${encodeURIComponent(toolFolderName)}`
-            );
-            if (toolCheck.ok) {
-                const toolData = await toolCheck.json();
-                results.toolExists = toolData.exists;
-            }
-        }
-    } catch (e) {
-        console.warn('Could not check folder names:', e);
-    }
-    
-    return results;
-}
-
-/** Show warning dialog if folder names exist, allow user to reuse or rename */
-async function showFolderDuplicateWarning(skillFolderName, toolFolderName) {
-    const check = await checkFolderNamesInDatabase(skillFolderName, toolFolderName);
-    
-    if (!check.skillExists && !check.toolExists) {
-        return { proceed: true, newSkillFolderName: skillFolderName, newToolFolderName: toolFolderName };
-    }
-    
-    return new Promise(resolve => {
-        const duplicateTypes = [];
-        if (check.skillExists) duplicateTypes.push('Skill');
-        if (check.toolExists) duplicateTypes.push('Tool');
-        
-        // Create modal dialog
-        const dialog = document.createElement('div');
-        dialog.className = 'modal';
-        dialog.style.display = 'flex';
-        dialog.innerHTML = `
-            <div class="modal-content" style="max-width: 500px;">
-                <h3>⚠️ Folder Name Already Exists</h3>
-                <p>The following folder name(s) already exist in the database:</p>
-                <ul style="margin: 10px 0;">
-                    ${check.skillExists ? `<li><strong>Skill folder:</strong> "${skillFolderName}"</li>` : ''}
-                    ${check.toolExists ? `<li><strong>Tool folder:</strong> "${toolFolderName}"</li>` : ''}
-                </ul>
-                <p>You can:</p>
-                <div style="margin: 15px 0;">
-                    <label><strong>Reuse existing:</strong> (same folder name will link to existing files)</label>
-                    ${check.skillExists ? `<div style="margin: 5px 0;"><input type="checkbox" id="reuseSkill" checked> Skill: "${skillFolderName}"</div>` : ''}
-                    ${check.toolExists ? `<div style="margin: 5px 0;"><input type="checkbox" id="reuseTool" checked> Tool: "${toolFolderName}"</div>` : ''}
-                </div>
-                <div style="margin: 15px 0;">
-                    <label><strong>Or rename:</strong></label>
-                    ${check.skillExists ? `<div style="margin: 5px 0;">Skill folder: <input type="text" id="newSkillName" value="${skillFolderName}-v2" style="width: 200px; padding: 5px;"></div>` : ''}
-                    ${check.toolExists ? `<div style="margin: 5px 0;">Tool folder: <input type="text" id="newToolName" value="${toolFolderName}-v2" style="width: 200px; padding: 5px;"></div>` : ''}
-                </div>
-                <div style="margin-top: 20px; text-align: right;">
-                    <button class="btn btn-sm btn-ghost" onclick="document.querySelector('.modal').style.display='none'; window.__folderDialogResolve({proceed: false, newSkillFolderName: null, newToolFolderName: null})">Cancel</button>
-                    <button class="btn btn-sm btn-primary" onclick="
-                        const reuseSkill = document.getElementById('reuseSkill');
-                        const reuseTool = document.getElementById('reuseTool');
-                        const newSkillInput = document.getElementById('newSkillName');
-                        const newToolInput = document.getElementById('newToolName');
-                        
-                        const newSkill = (reuseSkill && reuseSkill.checked) ? '${skillFolderName}' : (newSkillInput ? newSkillInput.value : '${skillFolderName}');
-                        const newTool = (reuseTool && reuseTool.checked) ? '${toolFolderName}' : (newToolInput ? newToolInput.value : '${toolFolderName}');
-                        
-                        document.querySelector('.modal').style.display='none';
-                        window.__folderDialogResolve({proceed: true, newSkillFolderName: newSkill, newToolFolderName: newTool});
-                    ">Continue</button>
-                </div>
-            </div>
-        `;
-        
-        document.body.appendChild(dialog);
-        
-        window.__folderDialogResolve = (result) => {
-            dialog.remove();
-            resolve(result);
-        };
-    });
-}
-
 /** Reset the publish form so the user can pick different files */
 function resetPublishForm() {
     document.getElementById('agentFile').value = '';
-    document.getElementById('skillFiles').value = '';
-    document.getElementById('toolFiles').value = '';
-    document.getElementById('skillFilesSelected').textContent = '';
-    document.getElementById('toolFilesSelected').textContent = '';
     document.getElementById('analyzeBtn').style.display = 'none';
+    // Reset skill/tool lists to one empty row each
+    document.getElementById('skillFilesList').innerHTML = `<div class="file-row"><input type="file" class="skill-file-input" accept=".md,.txt"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
+    document.getElementById('toolFilesList').innerHTML = `<div class="file-row"><input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
     const statusEl = document.getElementById('analyzeStatus');
     if (statusEl) { statusEl.style.display = 'none'; statusEl.className = 'analyze-status'; }
     document.getElementById('publishFormFields').style.display = 'none';
@@ -1326,110 +1705,96 @@ async function publishAgent(event) {
         return;
     }
 
-    // Get the submit button and disable it
-    const submitBtn = event.target.querySelector('button[type="submit"]');
-    const originalBtnText = submitBtn.textContent;
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Publishing…';
+    if (_publishInProgress) {
+        showNotification('Publish is already in progress. Please wait.', 'info');
+        return;
+    }
+
+    const publishKind = document.getElementById('publishKind')?.value || 'agents';
+    const submitBtn = publishKind === 'agents'
+        ? document.getElementById('publishSubmitBtn')
+        : document.getElementById('catalogPublishSubmitBtn');
+    const originalBtnText = submitBtn ? submitBtn.textContent : 'Publish';
+
+    _publishInProgress = true;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = publishKind === 'agents' ? 'Publishing...' : 'Uploading...';
+    }
 
     try {
-        // Build FormData manually — HTML field names differ from backend param names
-        const formData = new FormData();
-
-        // Optional: agent file (at least one file type must be provided)
-        const agentFileInput = document.getElementById('agentFile');
-        const skillFiles = _getSkillFiles();
-        const toolFiles = _getToolFiles();
-
-        if (!agentFileInput.files[0] && skillFiles.length === 0 && toolFiles.length === 0) {
-            showNotification('Please select at least an agent file, skill folder, or tool folder.', 'error');
-            submitBtn.disabled = false;
-            submitBtn.textContent = originalBtnText;
+        if (publishKind !== 'agents') {
+            await publishCatalogItem(publishKind);
             return;
         }
 
-        if (agentFileInput.files[0]) {
-            formData.append('agent_file', agentFileInput.files[0]);
-        }
+    // Build FormData manually — HTML field names differ from backend param names
+    const formData = new FormData();
 
-        // Check for duplicate folder names in database and get user's choice
-        const skillFolderName = _getSkillFolderName();
-        const toolFolderName = _getToolFolderName();
-        
-        let newSkillFolderName = skillFolderName;
-        let newToolFolderName = toolFolderName;
-        
-        if (skillFolderName || toolFolderName) {
-            const warningResult = await showFolderDuplicateWarning(skillFolderName, toolFolderName);
-            if (!warningResult.proceed) {
-                showNotification('Please rename your folder and try again.', 'info');
-                submitBtn.disabled = false;
-                submitBtn.textContent = originalBtnText;
-                return;
-            }
-            // Use the (possibly renamed) folder names
-            newSkillFolderName = warningResult.newSkillFolderName;
-            newToolFolderName = warningResult.newToolFolderName;
-        }
+    // Required: agent file
+    const agentFileInput = document.getElementById('agentFile');
+    if (!agentFileInput || !agentFileInput.files[0]) {
+        showNotification('Please select an agent file.', 'error');
+        return;
+    }
+    formData.append('agent_file', agentFileInput.files[0]);
 
-        // Add skill files
-        skillFiles.forEach(f => formData.append('skill_files', f));
-        // Add tool files
-        toolFiles.forEach(f => formData.append('tool_files', f));
+    // Skill files
+    _getSkillFiles().forEach(f => formData.append('skill_files', f));
+    // Tool files
+    _getToolFiles().forEach(f => formData.append('tool_files', f));
 
-        // Add folder name overrides if user renamed them
-        if (newSkillFolderName && newSkillFolderName !== skillFolderName) {
-            formData.append('skill_folder_name_override', newSkillFolderName);
-        }
-        if (newToolFolderName && newToolFolderName !== toolFolderName) {
-            formData.append('tool_folder_name_override', newToolFolderName);
-        }
+    // Required: name
+    const name = (document.getElementById('agentName')?.value || '').trim();
+    if (!name) {
+        showNotification('Agent name is required.', 'error');
+        return;
+    }
+    formData.append('name', name);
 
-        // Required: name
-        const name = (document.getElementById('agentName')?.value || '').trim();
-        if (!name) {
-            showNotification('Agent name is required.', 'error');
-            return;
-        }
+    // Optional fields
+    const desc = (document.getElementById('agentDescription')?.value || '').trim();
+    if (desc) formData.append('description', desc);
 
-        // Check if agent with this name already exists
+    const manual = (document.getElementById('agentManual')?.value || '').trim();
+    if (manual) formData.append('manual', manual);
+
+    const category = (document.getElementById('agentCategory')?.value || '').trim();
+    if (category) formData.append('category', category);
+
+    const repoUrl = (document.getElementById('agentRepoUrl')?.value || '').trim();
+    if (repoUrl) formData.append('repository_url', repoUrl);
+
+    // Contributors — collect all non-empty inputs
+    document.querySelectorAll('#contributorsList .contributor-input').forEach(input => {
+        const val = (input.value || '').trim();
+        if (val) formData.append('contributors', val);
+    });
+
+        // Duplicate check: allow same-user duplicate, confirm for other-user duplicate.
         try {
-            const existingCheck = await fetch('/api/agents?search=' + encodeURIComponent(name) + '&limit=100');
-            if (existingCheck.ok) {
-                const data = await existingCheck.json();
-                const duplicate = data.agents?.some(a => a.name.toLowerCase() === name.toLowerCase());
-                if (duplicate) {
-                    showNotification(`An agent named "${name}" already exists. Please choose a different name.`, 'error');
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = originalBtnText;
-                    return;
+            const dup = await api.get(`/agents/duplicate-check?name=${encodeURIComponent(name)}`);
+            if (dup && dup.exists) {
+                if (dup.same_user_exists) {
+                    showNotification('You already have an agent with this name. It will publish to your same personal branch.', 'info');
+                }
+                if (Array.isArray(dup.other_users) && dup.other_users.length) {
+                    const ownerLabel = dup.other_users
+                        .map(u => u.username || u.email || 'unknown user')
+                        .join(', ');
+                    const proceed = window.confirm(
+                        `An agent named "${name}" already exists by: ${ownerLabel}.\n\nDo you want to create another one with the same name?`
+                    );
+                    if (!proceed) {
+                        showNotification('Publish cancelled.', 'info');
+                        return;
+                    }
+                    formData.append('allow_existing_other_user', 'true');
                 }
             }
-        } catch (e) {
-            console.warn('Could not check for duplicate agent names:', e);
-            // Continue anyway if check fails
+        } catch (dupErr) {
+            console.warn('Could not check duplicate agent names:', dupErr);
         }
-
-        formData.append('name', name);
-
-        // Optional fields
-        const desc = (document.getElementById('agentDescription')?.value || '').trim();
-        if (desc) formData.append('description', desc);
-
-        const manual = (document.getElementById('agentManual')?.value || '').trim();
-        if (manual) formData.append('manual', manual);
-
-        const category = (document.getElementById('agentCategory')?.value || '').trim();
-        if (category) formData.append('category', category);
-
-        const repoUrl = (document.getElementById('agentRepoUrl')?.value || '').trim();
-        if (repoUrl) formData.append('repository_url', repoUrl);
-
-        // Contributors — collect all non-empty inputs
-        document.querySelectorAll('#contributorsList .contributor-input').forEach(input => {
-            const val = (input.value || '').trim();
-            if (val) formData.append('contributors', val);
-        });
 
         await api.uploadFile('/agents', formData);
         showNotification('Agent published successfully!', 'success');
@@ -1439,9 +1804,71 @@ async function publishAgent(event) {
     } catch (error) {
         showNotification('Failed to publish agent: ' + error.message, 'error');
     } finally {
-        // Re-enable the button
-        submitBtn.disabled = false;
-        submitBtn.textContent = originalBtnText;
+        _publishInProgress = false;
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = originalBtnText;
+        }
+    }
+}
+
+async function publishCatalogItem(kind) {
+    const fileInput = document.getElementById('agentFile');
+    const files = fileInput && fileInput.files ? Array.from(fileInput.files) : [];
+    if (!files.length) {
+        showNotification('Please select at least one file.', 'error');
+        return;
+    }
+
+    const itemName = (document.getElementById('catalogItemName')?.value || '').trim();
+    if (kind !== 'hooks' && !itemName) {
+        showNotification('Item name is required.', 'error');
+        return;
+    }
+
+    const formData = new FormData();
+    if (itemName) formData.append('item_name', itemName);
+    files.forEach(file => formData.append('files', file));
+
+    // Duplicate check for non-agent catalog kinds with explicit user confirmation.
+    if (itemName && (kind === 'skills' || kind === 'scripts')) {
+        try {
+            const dup = await api.get(`/catalog/${encodeURIComponent(kind)}/duplicate-check?item_name=${encodeURIComponent(itemName)}`);
+            if (dup && dup.exists) {
+                if (dup.same_user_exists) {
+                    showNotification(`You already have a ${_catalogKindLabel(kind).toLowerCase()} with this name. Upload will continue on your same branch.`, 'info');
+                }
+                if (Array.isArray(dup.other_users) && dup.other_users.length) {
+                    const ownerLabel = dup.other_users
+                        .map(u => u.author_name || u.author_email || 'unknown user')
+                        .join(', ');
+                    const proceed = window.confirm(
+                        `A ${_catalogKindLabel(kind)} named "${itemName}" already exists by: ${ownerLabel}.\n\nDo you want to create another one with the same name?`
+                    );
+                    if (!proceed) {
+                        showNotification('Upload cancelled.', 'info');
+                        return;
+                    }
+                    formData.append('allow_existing_other_user', 'true');
+                }
+            }
+        } catch (dupErr) {
+            console.warn(`Could not check duplicate ${kind} names:`, dupErr);
+        }
+    }
+
+    try {
+        const result = await api.uploadFile(`/catalog/${encodeURIComponent(kind)}/upload`, formData);
+        showNotification(`Uploaded to ${result.branch}`, 'success');
+        document.getElementById('publishForm').reset();
+        onPublishKindChange();
+        const targetPage = CATALOG_PAGE_BY_KIND[kind] || 'discoverPage';
+        navigateTo(targetPage);
+        document.querySelectorAll('.sidebar-link[data-page]').forEach(l => {
+            l.classList.toggle('active', l.getAttribute('data-page') === targetPage);
+        });
+    } catch (error) {
+        showNotification('Upload failed: ' + error.message, 'error');
     }
 }
 
@@ -1477,8 +1904,28 @@ function showSignInForm() {
             </div>
             <div id="signInFormErr" class="form-error" style="display:none"></div>
             <button type="submit" class="btn btn-primary" id="signInBtn">Sign In</button>
-            <p>Don't have an account? <a href="#" onclick="showSignUpForm(); return false;">Sign Up</a></p>
+            <p style="margin-top:0.75rem;text-align:center;font-size:0.85rem;">
+                <a href="#" id="forgotPwdLink" style="color:#6366f1;text-decoration:none;">Forgot password?</a>
+                &nbsp;·&nbsp;
+                Don't have an account? <a href="#" onclick="showSignUpForm(); return false;">Sign Up</a>
+            </p>
         </form>
+
+        <!-- Forgot password panel (hidden by default) -->
+        <div id="forgotPwdPanel" style="display:none">
+            <h2>Reset Password</h2>
+            <p style="color:var(--text-muted,#888);font-size:0.875rem;margin-bottom:1rem;">Enter your email or username and we'll send you a reset link.</p>
+            <div class="form-group">
+                <label>Email or Username</label>
+                <input type="text" id="forgotPwdInput" placeholder="e.g. john.zhao@aumovio.com" autocomplete="username">
+                <span class="field-error" id="forgotPwdErr" style="display:none"></span>
+            </div>
+            <div id="forgotPwdSuccess" style="display:none;background:rgba(34,197,94,.1);border:1px solid #22c55e;border-radius:6px;padding:.6rem .9rem;color:#22c55e;font-size:.85rem;margin-bottom:.75rem;"></div>
+            <div style="display:flex;gap:.75rem;justify-content:space-between;align-items:center;margin-top:.5rem;">
+                <a href="#" id="backToSignIn" style="font-size:.85rem;color:#6366f1;text-decoration:none;">&#8592; Back to Sign In</a>
+                <button class="btn btn-primary" id="forgotPwdSubmit">Send Reset Link</button>
+            </div>
+        </div>
     `;
 
     document.getElementById("signInForm").onsubmit = async (e) => {
@@ -1495,6 +1942,72 @@ function showSignInForm() {
         try { await signIn(id, pw); }
         finally { if (btn) { btn.disabled=false; btn.textContent="Sign In"; } }
     };
+
+    // Forgot password flow
+    const forgotLink  = document.getElementById("forgotPwdLink");
+    const backLink    = document.getElementById("backToSignIn");
+    const signInForm2 = document.getElementById("signInForm");
+    const forgotPanel = document.getElementById("forgotPwdPanel");
+    const forgotInput = document.getElementById("forgotPwdInput");
+    const forgotErr   = document.getElementById("forgotPwdErr");
+    const forgotOk    = document.getElementById("forgotPwdSuccess");
+    const forgotBtn   = document.getElementById("forgotPwdSubmit");
+
+    if (forgotLink) {
+        forgotLink.addEventListener("click", e => {
+            e.preventDefault();
+            if (signInForm2)  signInForm2.style.display  = "none";
+            if (forgotPanel)  forgotPanel.style.display  = "block";
+            if (forgotInput)  forgotInput.value = "";
+            if (forgotErr)    forgotErr.style.display    = "none";
+            if (forgotOk)     forgotOk.style.display     = "none";
+            if (forgotBtn)    forgotBtn.style.display     = "inline-block";
+            setTimeout(() => forgotInput && forgotInput.focus(), 50);
+        });
+    }
+    if (backLink) {
+        backLink.addEventListener("click", e => {
+            e.preventDefault();
+            if (forgotPanel)  forgotPanel.style.display  = "none";
+            if (signInForm2)  signInForm2.style.display  = "block";
+        });
+    }
+    if (forgotBtn) {
+        forgotBtn.addEventListener("click", async () => {
+            const identifier = (forgotInput ? forgotInput.value : "").trim();
+            if (forgotErr)  forgotErr.style.display  = "none";
+            if (forgotOk)   forgotOk.style.display   = "none";
+            if (!identifier) {
+                if (forgotErr) { forgotErr.textContent = "Please enter your email or username."; forgotErr.style.display = "block"; }
+                return;
+            }
+            forgotBtn.disabled = true;
+            forgotBtn.textContent = "Sending…";
+            try {
+                const res  = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ identifier }),
+                });
+                const data = await res.json();
+                if (res.ok) {
+                    if (forgotOk)  {
+                        forgotOk.innerHTML = data.message
+                            || "If an account with that address exists, a password reset email has been sent. Please check your inbox.";
+                        forgotOk.style.display = "block";
+                    }
+                    if (forgotBtn)   forgotBtn.style.display = "none";
+                } else {
+                    if (forgotErr) { forgotErr.textContent = data.detail || "Something went wrong."; forgotErr.style.display = "block"; }
+                }
+            } catch {
+                if (forgotErr) { forgotErr.textContent = "Network error. Please try again."; forgotErr.style.display = "block"; }
+            } finally {
+                forgotBtn.disabled = false;
+                forgotBtn.textContent = "Send Reset Link";
+            }
+        });
+    }
 }
 
 function showSignUpForm(prefillEmail, prefillUsername) {
@@ -1703,6 +2216,14 @@ document.addEventListener("DOMContentLoaded", () => {
         onAgentFileChange(file || null);
     });
 
+    document.querySelectorAll('.catalog-search').forEach((input) => {
+        let timer = null;
+        input.addEventListener('input', () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => loadCatalogItems(input.dataset.kind), 250);
+        });
+    });
+
     // Legacy search button (fallback if search.js not present)
     document.getElementById("searchBtn")?.addEventListener("click", searchAgents);
 
@@ -1727,6 +2248,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const _savedUserId = localStorage.getItem("user_id") || sessionStorage.getItem("user_id");
     if (_savedToken && _savedUserId) {
         let _savedUsername = "";
+        let _savedIsAdmin = false;
         let _tokenExpired = false;
         // Priority 1: flat auth_username key (most reliable)
         _savedUsername = localStorage.getItem("auth_username") || sessionStorage.getItem("auth_username") || "";
@@ -1735,6 +2257,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 localStorage.getItem("auth_user") || sessionStorage.getItem("auth_user") || "null"
             );
             if (!_savedUsername && _authUser && _authUser.username) _savedUsername = _authUser.username;
+            if (_authUser && _authUser.isAdmin) _savedIsAdmin = true;
             if (_authUser && _authUser.expiresAt && Date.now() > _authUser.expiresAt) _tokenExpired = true;
         } catch (_) {}
         // Priority 3: JWT payload decode (base64url with proper padding)
@@ -1748,7 +2271,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (!_tokenExpired) {
             state.isAuthenticated = true;
-            state.currentUser = { id: _savedUserId, username: _savedUsername };
+            state.currentUser = { id: _savedUserId, username: _savedUsername, isAdmin: _savedIsAdmin };
             // Background token validation — silently clears auth if token rejected
             fetch(`${API_BASE_URL}/auth/me`, {
                 headers: { 'Authorization': `Bearer ${_savedToken}` }
@@ -1763,14 +2286,16 @@ document.addEventListener("DOMContentLoaded", () => {
                     updateAuthUI();
                 } else {
                     r.json().then(user => {
-                        if (user && user.username && state.currentUser) {
-                            state.currentUser.username = user.username;
+                        if (user && state.currentUser) {
+                            if (user.username) state.currentUser.username = user.username;
+                            state.currentUser.isAdmin = !!user.is_maintainer;
                             // Persist username in both flat key and auth_user blob
-                            localStorage.setItem('auth_username', user.username);
+                            if (user.username) localStorage.setItem('auth_username', user.username);
                             try {
                                 const _au = JSON.parse(localStorage.getItem('auth_user') || 'null');
-                                if (_au) { _au.username = user.username; localStorage.setItem('auth_user', JSON.stringify(_au)); }
+                                if (_au) { if (user.username) _au.username = user.username; _au.isAdmin = !!user.is_maintainer; localStorage.setItem('auth_user', JSON.stringify(_au)); }
                             } catch (_) {}
+                            updateAuthUI();
                             // If user is on publish page and contributor field is blank, fill it now
                             if (state.currentPage === 'publishPage') {
                                 const _list = document.getElementById('contributorsList');
@@ -1795,7 +2320,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // Back button on agent detail page
     document.getElementById("backBtn")?.addEventListener("click", () => {
-        navigateTo("discoverPage");
+        navigateTo(_detailBackTarget || "discoverPage");
     });
 
     // Auto-load agents on the discovery page
@@ -1812,4 +2337,10 @@ function escapeHtml(text) {
     const div = document.createElement("div");
     div.textContent = text;
     return div.innerHTML;
+}
+
+function truncateWords(text, maxWords) {
+    const words = String(text).trim().split(/\s+/);
+    if (words.length <= maxWords) return words.join(' ');
+    return words.slice(0, maxWords).join(' ') + '...';
 }

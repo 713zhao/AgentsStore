@@ -34,6 +34,7 @@ class User(Base):
     interactions = relationship("UserAgentInteraction", back_populates="user", cascade="all, delete-orphan")
     installations = relationship("InstallationHistory", back_populates="user", cascade="all, delete-orphan")
     comments = relationship("AgentComment", back_populates="author", cascade="all, delete-orphan")
+    reset_tokens = relationship("PasswordResetToken", back_populates="user", cascade="all, delete-orphan")
 
     def __repr__(self):
         return f"<User {self.email}>"
@@ -53,6 +54,10 @@ class Agent(Base):
     license = Column(String(100), default="MIT")
     contributors = Column(Text, nullable=True)  # JSON array stored as text
     attached_files = Column(Text, nullable=True)  # JSON array stored as text
+    source_kind = Column(String(50), nullable=True, index=True)
+    source_git_path = Column(String(500), nullable=True, index=True)
+    source_branch = Column(String(255), nullable=True, index=True)
+    maturity_status = Column(String(50), nullable=True, default="new", index=True)
     created_at = Column(DateTime(timezone=True), default=utcnow)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     is_active = Column(Boolean, default=True)
@@ -68,6 +73,55 @@ class Agent(Base):
 
     def __repr__(self):
         return f"<Agent {self.name}>"
+
+
+class CatalogItem(Base):
+    __tablename__ = "catalog_items"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    kind = Column(String(50), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    slug = Column(String(255), nullable=False)
+    description = Column(Text, nullable=True)
+    tags = Column(Text, nullable=True)  # JSON array stored as text
+    git_path = Column(String(500), nullable=False, index=True)
+    branch = Column(String(255), default="main")
+    author_name = Column(String(255), nullable=True)
+    author_email = Column(String(255), nullable=True)
+    last_commit_sha = Column(String(80), nullable=True)
+    last_commit_at = Column(DateTime(timezone=True), nullable=True)
+    metadata_json = Column(Text, nullable=True)
+    like_count = Column(Integer, default=0)
+    comment_count = Column(Integer, default=0)
+    is_active = Column(Boolean, default=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+    updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+    __table_args__ = (UniqueConstraint("kind", "git_path", name="uq_catalog_item_kind_path"),)
+
+    def __repr__(self):
+        return f"<CatalogItem {self.kind}:{self.name}>"
+
+
+class CatalogItemLike(Base):
+    __tablename__ = "catalog_item_likes"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    catalog_item_id = Column(Uuid(as_uuid=True), ForeignKey("catalog_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (UniqueConstraint("user_id", "catalog_item_id", name="uq_catalog_item_like"),)
+
+
+class CatalogItemComment(Base):
+    __tablename__ = "catalog_item_comments"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    catalog_item_id = Column(Uuid(as_uuid=True), ForeignKey("catalog_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
 
 
 class AgentVersion(Base):
@@ -161,3 +215,20 @@ class Session(Base):
 
     def __repr__(self):
         return f"<Session {self.id} user={self.user_id}>"
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(128), unique=True, nullable=False, index=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utcnow)
+
+    # Relationships
+    user = relationship("User", back_populates="reset_tokens")
+
+    def __repr__(self):
+        return f"<PasswordResetToken user={self.user_id}>"

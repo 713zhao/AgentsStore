@@ -1,5 +1,6 @@
 """Git-backed catalog API routes."""
 import io
+import re
 import uuid
 import zipfile
 from typing import List, Optional
@@ -9,6 +10,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ...config import settings
 from ...database import get_db
 from ...models import Agent, CatalogItem, CatalogItemComment, CatalogItemLike, User
 from ...schemas import CatalogCommentResponse, CatalogListResponse, CatalogUploadResponse, LikeRequest, LikeResponse
@@ -56,12 +58,80 @@ async def _require_admin(request: Request, db: AsyncSession) -> User:
     return user
 
 
+def _safe_branch_part(value: str) -> str:
+    safe = re.sub(r"[^a-zA-Z0-9._-]+", "-", value.strip()).strip(".-")
+    return safe or "user"
+
+
+async def _require_catalog_editor(request: Request, item: CatalogItem, db: AsyncSession) -> User:
+    user = await _get_current_user(request, db)
+    if user.is_maintainer:
+        return user
+
+    branch = (item.branch or "").strip()
+    branch_prefix = settings.git_catalog_branch_prefix.strip("/").lower()
+    branch_owner = branch.split("/", 1)[1].strip().lower() if branch.lower().startswith(f"{branch_prefix}/") and "/" in branch else None
+    user_keys = {
+        _safe_branch_part(user.username or "").lower(),
+        _safe_branch_part((user.email or "").split("@", 1)[0]).lower(),
+        (user.username or "").strip().lower(),
+        (user.email or "").strip().lower(),
+    }
+    author_name = (item.author_name or "").strip().lower()
+    author_email = (item.author_email or "").strip().lower()
+
+    if (branch_owner and branch_owner in user_keys) or author_name in user_keys or author_email in user_keys:
+        return user
+
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You do not have permission to edit this catalog item")
+
+
 async def _get_catalog_item(item_id: uuid.UUID, db: AsyncSession) -> CatalogItem:
     result = await db.execute(select(CatalogItem).where(CatalogItem.id == item_id, CatalogItem.is_active == True))  # noqa: E712
     item = result.scalar_one_or_none()
     if not item:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catalog item not found")
     return item
+
+
+async def _catalog_name_conflicts(kind: str, item_name: str, user: User, db: AsyncSession) -> dict:
+    normalized = item_name.strip().lower()
+    result = await db.execute(
+        select(CatalogItem.author_name, CatalogItem.author_email)
+        .where(
+            CatalogItem.kind == kind,
+            CatalogItem.is_active == True,  # noqa: E712
+            func.lower(CatalogItem.name) == normalized,
+        )
+    )
+
+    same_user_exists = False
+    other_users = []
+    seen = set()
+    user_name = (user.username or "").strip().lower()
+    user_email = (user.email or "").strip().lower()
+
+    for author_name, author_email in result.all():
+        a_name = (author_name or "").strip()
+        a_email = (author_email or "").strip()
+        name_match = bool(user_name and a_name.lower() == user_name)
+        email_match = bool(user_email and a_email.lower() == user_email)
+
+        if name_match or email_match:
+            same_user_exists = True
+            continue
+
+        key = (a_name.lower(), a_email.lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        other_users.append({"author_name": a_name or None, "author_email": a_email or None})
+
+    return {
+        "exists": bool(same_user_exists or other_users),
+        "same_user_exists": same_user_exists,
+        "other_users": other_users,
+    }
 
 
 @router.get("/{kind}", response_model=CatalogListResponse)
@@ -76,6 +146,19 @@ async def list_catalog_items(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
     svc = GitCatalogService(db)
     return await svc.list_items(kind=kind, search=search, page=page, limit=limit)
+
+
+@router.get("/{kind}/duplicate-check")
+async def check_catalog_duplicate(
+    kind: str,
+    request: Request,
+    item_name: str = Query(..., min_length=1, max_length=255),
+    db: AsyncSession = Depends(get_db),
+):
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    user = await _get_current_user(request, db)
+    return await _catalog_name_conflicts(kind, item_name, user, db)
 
 
 @router.post("/sync", status_code=status.HTTP_200_OK)
@@ -125,24 +208,26 @@ async def edit_catalog_item(
     payload: dict,
     db: AsyncSession = Depends(get_db),
 ):
-    """Admin-only: edit a catalog card and commit the change to the main branch."""
-    user = await _require_admin(request, db)
+    """Edit a catalog card; non-admin authors may update maturity status only."""
     item = await _get_catalog_item(item_id, db)
+    user = await _require_catalog_editor(request, item, db)
     svc = GitCatalogService(db)
     author_name = user.username or user.email.split("@", 1)[0]
     contributors = payload.get("contributors")
     if isinstance(contributors, str):
         contributors = [c.strip() for c in contributors.split(",")]
+    can_edit_content = user.is_maintainer
     try:
         return await svc.edit_item_on_main(
             item,
-            name=payload.get("name"),
-            description=payload.get("description"),
-            content=payload.get("content"),
+            name=payload.get("name") if can_edit_content else None,
+            description=payload.get("description") if can_edit_content else None,
+            content=payload.get("content") if can_edit_content else None,
             author_name=author_name,
             author_email=user.email,
-            category=payload.get("category"),
-            contributors=contributors,
+            category=payload.get("category") if can_edit_content else None,
+            contributors=contributors if can_edit_content else None,
+            maturity_status=payload.get("maturity_status"),
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
@@ -171,12 +256,24 @@ async def upload_catalog_item(
     kind: str,
     request: Request,
     item_name: Optional[str] = Form(default=None),
+    allow_existing_other_user: bool = Form(default=False),
     files: List[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
 ):
     if kind not in CATALOG_KINDS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
     user = await _get_current_user(request, db)
+    if item_name and item_name.strip():
+        conflict = await _catalog_name_conflicts(kind, item_name, user, db)
+        if conflict["other_users"] and not allow_existing_other_user:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "DUPLICATE_NAME",
+                    "message": f'{kind[:-1].capitalize() if kind.endswith("s") else kind.capitalize()} name "{item_name}" already exists for another user.',
+                    **conflict,
+                },
+            )
     username = user.username or user.email.split("@", 1)[0]
     svc = GitCatalogService(db)
     try:

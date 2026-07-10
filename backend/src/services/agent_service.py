@@ -13,6 +13,14 @@ from sqlalchemy.orm import selectinload
 from ..models import Agent, AgentVersion, User, UserAgentInteraction, AgentComment
 
 
+READY_MATURITY_PATTERNS = (
+    re.compile(r"\bjira\b", re.IGNORECASE),
+    re.compile(r"\bconfluence\b", re.IGNORECASE),
+    re.compile(r"\bgtest\b", re.IGNORECASE),
+    re.compile(r"code\s*review", re.IGNORECASE),
+)
+
+
 class AgentService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -81,15 +89,27 @@ class AgentService:
         else:  # newest
             query = query.order_by(Agent.created_at.desc())
 
-        # Total count (same filters, no pagination)
-        count_q = select(func.count()).select_from(query.subquery())
-        total_result = await self.db.execute(count_q)
-        total = total_result.scalar_one()
+        # Fetch all filtered/sorted rows, then de-duplicate by name so personal
+        # copies do not shadow or duplicate main-branch entries on Discover.
+        result = await self.db.execute(query)
+        raw_agents = list(result.scalars().all())
+        by_name: dict[str, Agent] = {}
+        for agent in raw_agents:
+            key = (agent.name or "").strip().lower()
+            if not key:
+                continue
+            existing = by_name.get(key)
+            if existing is None:
+                by_name[key] = agent
+                continue
+            existing_main = _is_main_branch(getattr(existing, "source_branch", None))
+            current_main = _is_main_branch(getattr(agent, "source_branch", None))
+            if current_main and not existing_main:
+                by_name[key] = agent
 
-        # Fetch page
-        paged = query.offset(offset).limit(limit)
-        result = await self.db.execute(paged)
-        agents = result.scalars().all()
+        deduped_agents = [a for a in raw_agents if (a.name or "").strip().lower() in by_name and by_name[(a.name or "").strip().lower()] is a]
+        total = len(deduped_agents)
+        agents = deduped_agents[offset:offset + limit]
 
         # Pre-load author data while still in async context to avoid lazy loading errors
         if agents:
@@ -108,12 +128,24 @@ class AgentService:
                 .group_by(AgentComment.agent_id)
             )
             counts = {row.agent_id: row.cnt for row in cnt_result}
+
+            versions_result = await self.db.execute(
+                select(AgentVersion)
+                .where(AgentVersion.agent_id.in_(agent_ids))
+                .order_by(AgentVersion.agent_id.asc(), AgentVersion.created_at.desc())
+            )
+            latest_versions: dict[uuid.UUID, str] = {}
+            for version in versions_result.scalars().all():
+                if version.agent_id not in latest_versions:
+                    latest_versions[version.agent_id] = version.version_number
             
             # Set all attributes while in async context
             for a in agents:
                 a.comment_count = counts.get(a.id, 0)
                 # Force-set the author to prevent lazy loading later
                 object.__setattr__(a, 'author', authors_by_id.get(a.author_id))
+                object.__setattr__(a, 'current_version', latest_versions.get(a.id, 'v01.01.01'))
+                _apply_agent_maturity(a)
 
         return {
             "agents": agents,
@@ -138,6 +170,12 @@ class AgentService:
                 select(func.count(AgentComment.id)).where(AgentComment.agent_id == agent_id)
             )
             agent.comment_count = cnt_result.scalar_one() or 0
+            if agent.versions:
+                latest = sorted(agent.versions, key=lambda v: v.created_at or 0, reverse=True)[0]
+                object.__setattr__(agent, 'current_version', latest.version_number)
+            else:
+                object.__setattr__(agent, 'current_version', 'v01.01.01')
+            _apply_agent_maturity(agent)
         return agent
 
     async def get_agent_by_slug(self, slug: str) -> Optional[Agent]:
@@ -147,7 +185,15 @@ class AgentService:
             .where(Agent.slug == slug, Agent.is_active == True)  # noqa: E712
             .options(selectinload(Agent.versions), selectinload(Agent.author))
         )
-        return result.scalar_one_or_none()
+        agent = result.scalar_one_or_none()
+        if agent:
+            if agent.versions:
+                latest = sorted(agent.versions, key=lambda v: v.created_at or 0, reverse=True)[0]
+                object.__setattr__(agent, 'current_version', latest.version_number)
+            else:
+                object.__setattr__(agent, 'current_version', 'v01.01.01')
+            _apply_agent_maturity(agent)
+        return agent
 
     async def create_agent(
         self,
@@ -159,18 +205,15 @@ class AgentService:
         repository_url: Optional[str] = None,
         license: str = "MIT",
         contributors: Optional[List[str]] = None,
+        attached_files: Optional[List[dict]] = None,
         agent_file_path: Optional[str] = None,
-        skills_file_paths: Optional[List[str]] = None,
-        tools_file_paths: Optional[List[str]] = None,
+        skills_file_path: Optional[str] = None,
+        tools_file_path: Optional[str] = None,
+        initial_version: str = "v01.01.01",
+        source_branch: Optional[str] = None,
+        maturity_status: Optional[str] = None,
     ) -> Agent:
-        """Create a new Agent + initial v1.0.0 AgentVersion."""
-        # Check if an agent with the same name already exists
-        existing = await self.db.execute(
-            select(Agent).where(Agent.name == name, Agent.is_active == True)  # noqa: E712
-        )
-        if existing.scalar_one_or_none():
-            raise ValueError(f"An agent with the name '{name}' already exists. Please choose a different name.")
-        
+        """Create a new Agent + initial AgentVersion."""
         slug = _make_slug(name)
         slug = await self._unique_slug(slug)
 
@@ -185,19 +228,18 @@ class AgentService:
             repository_url=repository_url,
             license=license,
             contributors=json.dumps(contributors) if contributors else None,
+            attached_files=json.dumps(attached_files) if attached_files else None,
+            source_branch=source_branch,
+            maturity_status=_normalize_maturity_status(maturity_status or _default_maturity_status_for_branch(source_branch, name)),
             is_active=True,
         )
         self.db.add(agent)
         await self.db.flush()  # populate agent.id
 
-        # Store file paths as JSON arrays
-        skills_file_path = json.dumps(skills_file_paths) if skills_file_paths else None
-        tools_file_path = json.dumps(tools_file_paths) if tools_file_paths else None
-
         version = AgentVersion(
             id=uuid.uuid4(),
             agent_id=agent.id,
-            version_number="1.0.0",
+            version_number=_normalize_version_string(initial_version),
             agent_file_path=agent_file_path,
             skills_file_path=skills_file_path,
             tools_file_path=tools_file_path,
@@ -208,6 +250,7 @@ class AgentService:
         self.db.add(version)
         await self.db.commit()
         await self.db.refresh(agent)
+        _apply_agent_maturity(agent)
         return agent
 
     async def update_agent(
@@ -218,8 +261,15 @@ class AgentService:
         manual: Optional[str] = None,
         category: Optional[str] = None,
         repository_url: Optional[str] = None,
+        contributors: Optional[List[str]] = None,
+        attached_files: Optional[List[dict]] = None,
+        source_git_path: Optional[str] = None,
+        source_branch: Optional[str] = None,
         agent_file_path: Optional[str] = None,
         skills_file_path: Optional[str] = None,
+        tools_file_path: Optional[str] = None,
+        version_number: Optional[str] = None,
+        maturity_status: Optional[str] = None,
     ) -> Optional[Agent]:
         """
         Update agent metadata fields.
@@ -240,15 +290,27 @@ class AgentService:
             agent.category = category
         if repository_url is not None:
             agent.repository_url = repository_url
+        if contributors is not None:
+            agent.contributors = json.dumps(contributors) if contributors else None
+        if attached_files is not None:
+            agent.attached_files = json.dumps(attached_files) if attached_files else None
+        if source_git_path is not None:
+            agent.source_kind = "agents"
+            agent.source_git_path = source_git_path
+        if source_branch is not None:
+            agent.source_branch = source_branch
+        if maturity_status is not None:
+            agent.maturity_status = _normalize_maturity_status(maturity_status)
 
         if agent_file_path is not None:
-            new_version_number = await self._next_version(agent_id)
+            new_version_number = _normalize_version_string(version_number) if version_number else await self._next_version(agent_id)
             new_version = AgentVersion(
                 id=uuid.uuid4(),
                 agent_id=agent_id,
                 version_number=new_version_number,
                 agent_file_path=agent_file_path,
                 skills_file_path=skills_file_path,
+                tools_file_path=tools_file_path,
                 description=agent.description,
                 manual=agent.manual,
                 is_active=True,
@@ -257,6 +319,7 @@ class AgentService:
 
         await self.db.commit()
         await self.db.refresh(agent)
+        _apply_agent_maturity(agent)
         return agent
 
     async def delete_agent(self, agent_id: uuid.UUID) -> bool:
@@ -282,7 +345,7 @@ class AgentService:
             counter += 1
 
     async def _next_version(self, agent_id: uuid.UUID) -> str:
-        """Return the next semver patch string for an agent's versions."""
+        """Return next patch version in vMM.mm.pp format."""
         result = await self.db.execute(
             select(AgentVersion.version_number)
             .where(AgentVersion.agent_id == agent_id)
@@ -290,14 +353,9 @@ class AgentService:
             .limit(1)
         )
         latest = result.scalar_one_or_none()
-        if not latest:
-            return "1.0.0"
-        try:
-            parts = [int(x) for x in latest.split(".")]
-            parts[-1] += 1
-            return ".".join(str(p) for p in parts)
-        except (ValueError, AttributeError):
-            return "1.0.0"
+        major, minor, patch = _parse_version_triplet(latest)
+        patch += 1
+        return _format_version(major, minor, patch)
 
 
 def _keyword_matches(text: Optional[str], term: str) -> bool:
@@ -345,3 +403,62 @@ def _make_slug(name: str) -> str:
     slug = re.sub(r"[^a-z0-9\s\-]", "", slug)
     slug = re.sub(r"\s+", "-", slug).strip("-")
     return slug or "agent"
+
+
+def _parse_version_triplet(value: Optional[str]) -> tuple[int, int, int]:
+    if not value:
+        return (1, 1, 0)
+    txt = str(value).strip()
+    txt = txt[1:] if txt.lower().startswith("v") else txt
+    m = re.search(r"(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?", txt)
+    if not m:
+        return (1, 1, 0)
+    major = int(m.group(1) or 1)
+    minor = int(m.group(2) or 1)
+    patch = int(m.group(3) or 0)
+    return (major, minor, patch)
+
+
+def _format_version(major: int, minor: int, patch: int) -> str:
+    return f"v{major:02d}.{minor:02d}.{patch:02d}"
+
+
+def _normalize_version_string(value: Optional[str]) -> str:
+    major, minor, patch = _parse_version_triplet(value)
+    return _format_version(major, minor, patch)
+
+
+def _normalize_maturity_status(value: Optional[str]) -> str:
+    candidate = str(value or "").strip().lower()
+    return candidate if candidate in {"new", "trial", "ready"} else "new"
+
+
+def _suggested_maturity_status_for_name(name: Optional[str]) -> str:
+    candidate = str(name or "").strip()
+    if any(pattern.search(candidate) for pattern in READY_MATURITY_PATTERNS):
+        return "ready"
+    return "trial"
+
+
+def _default_maturity_status_for_branch(branch: Optional[str], name: Optional[str] = None) -> str:
+    return _suggested_maturity_status_for_name(name)
+
+
+def _maturity_tier_from_branch(branch: Optional[str]) -> str:
+    return "certified" if branch in {None, "", "main"} else "personal"
+
+
+def _is_main_branch(branch: Optional[str]) -> bool:
+    return (branch or "").strip().lower() in {"", "main"}
+
+
+def _apply_agent_maturity(agent) -> None:
+    branch = getattr(agent, "source_branch", None)
+    raw_status = str(getattr(agent, "maturity_status", None) or "").strip().lower()
+    if raw_status in {"new", "trial", "ready"}:
+        # Trust any explicitly persisted status (e.g. from a manual edit) as-is.
+        status = raw_status
+    else:
+        status = _default_maturity_status_for_branch(branch, getattr(agent, "name", None))
+    object.__setattr__(agent, "maturity_status", status)
+    object.__setattr__(agent, "maturity_tier", _maturity_tier_from_branch(branch))

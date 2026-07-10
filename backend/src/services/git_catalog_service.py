@@ -38,6 +38,13 @@ CATALOG_DEFINITIONS = {
     "hooks": CatalogDefinition("hooks", "hooks", "files"),
 }
 
+READY_MATURITY_PATTERNS = (
+    re.compile(r"\bjira\b", re.IGNORECASE),
+    re.compile(r"\bconfluence\b", re.IGNORECASE),
+    re.compile(r"\bgtest\b", re.IGNORECASE),
+    re.compile(r"code\s*review", re.IGNORECASE),
+)
+
 
 class GitCatalogService:
     def __init__(self, db: AsyncSession):
@@ -56,13 +63,13 @@ class GitCatalogService:
         synced = 0
         for definition in CATALOG_DEFINITIONS.values():
             for entry_path in self._iter_catalog_paths(definition):
-                rel_path = self._to_git_path(entry_path)
-                seen_paths.add(rel_path)
-                commit_info = await asyncio.to_thread(self._last_commit_info, rel_path)
-                commit_info["authors"] = await asyncio.to_thread(self._all_authors, rel_path)
-                await self._upsert_catalog_item(definition.kind, entry_path, rel_path, commit_info)
+                repo_git_path = self._to_git_path(entry_path)
+                seen_paths.add(self._storage_git_path(self.main_branch, repo_git_path))
+                commit_info = await asyncio.to_thread(self._last_commit_info, repo_git_path)
+                commit_info["authors"] = await asyncio.to_thread(self._all_authors, repo_git_path)
+                await self._upsert_catalog_item(definition.kind, entry_path, repo_git_path, commit_info, self.main_branch, allow_analysis=True)
                 if definition.kind == "agents":
-                    await self._upsert_agent_from_git(entry_path, rel_path, commit_info)
+                    await self._upsert_agent_from_git(entry_path, repo_git_path, commit_info, self.main_branch)
                 synced += 1
 
         await self._deactivate_missing_items(seen_paths)
@@ -91,11 +98,62 @@ class GitCatalogService:
                     func.lower(CatalogItem.author_name).like(term),
                 )
             )
-        query = query.order_by(CatalogItem.name.asc())
-        total_result = await self.db.execute(select(func.count()).select_from(query.subquery()))
-        total = total_result.scalar_one()
-        result = await self.db.execute(query.offset(offset).limit(limit))
-        return {"items": list(result.scalars().all()), "total": total, "page": page, "limit": limit}
+        query = query.order_by(CatalogItem.name.asc(), CatalogItem.updated_at.desc())
+        result = await self.db.execute(query)
+        raw_items = list(result.scalars().all())
+
+        # Hide personal-branch duplicates when the same name already exists in main.
+        deduped_items: list[CatalogItem] = []
+        by_name: dict[str, CatalogItem] = {}
+        for item in raw_items:
+            key = (item.name or "").strip().lower()
+            if not key:
+                deduped_items.append(item)
+                continue
+            existing = by_name.get(key)
+            if existing is None:
+                by_name[key] = item
+                continue
+            existing_main = (existing.branch or "").strip().lower() == self.main_branch.lower()
+            current_main = (item.branch or "").strip().lower() == self.main_branch.lower()
+            if current_main and not existing_main:
+                by_name[key] = item
+
+        deduped_items.extend(by_name.values())
+        deduped_items.sort(key=lambda i: ((i.name or "").lower(), 0 if (i.branch or "").strip().lower() == self.main_branch.lower() else 1))
+
+        total = len(deduped_items)
+        items = deduped_items[offset:offset + limit]
+        payload_items = []
+        for item in items:
+            try:
+                tags = json.loads(item.tags) if item.tags else []
+            except (json.JSONDecodeError, ValueError, TypeError):
+                tags = []
+            meta = self._catalog_metadata(item)
+            payload_items.append({
+                "id": item.id,
+                "kind": item.kind,
+                "name": item.name,
+                "slug": item.slug,
+                "description": item.description,
+                "tags": tags if isinstance(tags, list) else [],
+                "git_path": self._repo_git_path(item.git_path),
+                "branch": item.branch,
+                "author_name": item.author_name,
+                "author_email": item.author_email,
+                "version": await self._resolve_item_version(item),
+                "maturity_tier": self._catalog_maturity_tier(item.branch),
+                "maturity_status": self._catalog_maturity_status(item, meta),
+                "last_commit_sha": item.last_commit_sha,
+                "last_commit_at": item.last_commit_at,
+                "like_count": item.like_count or 0,
+                "comment_count": item.comment_count or 0,
+                "is_active": item.is_active,
+                "created_at": item.created_at,
+                "updated_at": item.updated_at,
+            })
+        return {"items": payload_items, "total": total, "page": page, "limit": limit}
 
     async def get_item_detail(self, item_id: uuid.UUID) -> dict:
         """Return a single catalog item with its file/README content for the detail view."""
@@ -118,13 +176,8 @@ class GitCatalogService:
         except (json.JSONDecodeError, ValueError, TypeError):
             tags = []
 
-        contributors = []
-        try:
-            meta = json.loads(item.metadata_json) if item.metadata_json else {}
-            contributors = meta.get("contributors") or []
-        except (json.JSONDecodeError, ValueError, TypeError):
-            meta = {}
-            contributors = []
+        meta = self._catalog_metadata(item)
+        contributors = meta.get("contributors") or []
 
         category = meta.get("category") if isinstance(meta, dict) else None
         if not category and item.kind == "agents":
@@ -138,6 +191,10 @@ class GitCatalogService:
             except Exception:  # noqa: BLE001 - category is best-effort
                 category = category
 
+        version = self._extract_version_from_text(content)
+        if not version:
+            version = await self._resolve_item_version(item)
+
         return {
             "id": str(item.id),
             "kind": item.kind,
@@ -146,10 +203,14 @@ class GitCatalogService:
             "description": item.description or "",
             "category": category or "",
             "tags": tags if isinstance(tags, list) else [],
-            "git_path": item.git_path,
+            "git_path": self._repo_git_path(item.git_path),
+            "branch": item.branch,
             "author_name": item.author_name,
             "author_email": item.author_email,
             "contributors": contributors if isinstance(contributors, list) else [],
+            "version": version,
+            "maturity_tier": self._catalog_maturity_tier(item.branch),
+            "maturity_status": self._catalog_maturity_status(item, meta),
             "like_count": item.like_count or 0,
             "comment_count": item.comment_count or 0,
             "content": content,
@@ -179,6 +240,7 @@ class GitCatalogService:
             username,
             email,
         )
+        await self._sync_uploaded_branch_items(kind, branch_name, saved_paths)
         return {"branch": branch_name, "paths": saved_paths}
 
     async def edit_item_on_main(
@@ -191,41 +253,39 @@ class GitCatalogService:
         author_email: Optional[str],
         category: Optional[str] = None,
         contributors: Optional[List[str]] = None,
+        maturity_status: Optional[str] = None,
     ) -> dict:
-        """Admin edit: update DB fields and (optionally) commit new file content to main."""
+        """Update item metadata and optionally commit content to the item's branch."""
         if name and name.strip():
             item.name = name.strip()
             item.slug = self._slug(item.name)
         if description is not None:
             item.description = description.strip() or None
 
-        # Persist category and contributors inside metadata_json.
+        # Persist category, contributors, and maturity status inside metadata_json.
         clean_contributors = None
         if contributors is not None:
             clean_contributors = [c.strip() for c in contributors if c and c.strip()]
-        if category is not None or clean_contributors is not None:
-            try:
-                meta = json.loads(item.metadata_json) if item.metadata_json else {}
-                if not isinstance(meta, dict):
-                    meta = {}
-            except (json.JSONDecodeError, ValueError, TypeError):
-                meta = {}
+        if category is not None or clean_contributors is not None or maturity_status is not None:
+            meta = self._catalog_metadata(item)
             if category is not None:
                 meta["category"] = category.strip() or None
             if clean_contributors is not None:
                 meta["contributors"] = [{"name": n} for n in clean_contributors]
+            if maturity_status is not None:
+                meta["maturity_status"] = self._normalize_maturity_status(maturity_status)
             item.metadata_json = json.dumps(meta)
 
         if content is not None:
             await asyncio.to_thread(
-                self._write_item_content_to_main,
+                self._write_item_content_to_branch,
                 item.kind,
                 item.git_path,
                 content,
                 author_name,
                 author_email,
+                item.branch or self.main_branch,
             )
-            item.branch = self.main_branch
 
         # Keep the linked agent row in sync for agent cards.
         if item.kind == "agents":
@@ -242,6 +302,9 @@ class GitCatalogService:
                     agent.category = category.strip() or None
                 if clean_contributors is not None:
                     agent.contributors = json.dumps(clean_contributors) if clean_contributors else None
+                agent.source_branch = item.branch or self.main_branch
+                if maturity_status is not None:
+                    agent.maturity_status = self._normalize_maturity_status(maturity_status)
 
         await self.db.commit()
         return await self.get_item_detail(item.id)
@@ -259,6 +322,7 @@ class GitCatalogService:
 
         content = await asyncio.to_thread(self._read_item_full_text, path)
         result = await LLMService().analyze_catalog_item(item.kind, item.name, item.git_path, content)
+        result = await LLMService().analyze_catalog_item(item.kind, item.name, self._repo_git_path(item.git_path), content)
         description = (result.get("description") or "").strip()
         tags = result.get("tags") or []
 
@@ -277,16 +341,20 @@ class GitCatalogService:
 
         return {"description": description, "tags": tags if isinstance(tags, list) else [], "saved": bool(save and description)}
 
-    def _write_item_content_to_main(
+    def _write_item_content_to_branch(
         self,
         kind: str,
         git_path: str,
         content: str,
         author_name: str,
         author_email: Optional[str],
+        branch_name: str,
     ) -> None:
         self._ensure_main_checkout()
-        self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        if branch_name == self.main_branch:
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        else:
+            self._checkout_upload_branch(branch_name)
         self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
         self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
 
@@ -305,12 +373,15 @@ class GitCatalogService:
         status_output = self._run_git(["status", "--porcelain", "--", rel], cwd=self.repo_path, capture=True)
         if status_output.strip():
             self._run_git(["commit", "-m", f"Update {kind} catalog item: {rel}"], cwd=self.repo_path)
-            self._run_git(["push", "origin", self.main_branch], cwd=self.repo_path)
+            self._run_git(["push", "origin", branch_name], cwd=self.repo_path)
 
     def resolve_catalog_path(self, git_path: str) -> Path:
-        """Return the checked-out filesystem path for a catalog git path."""
-        self._ensure_main_checkout()
-        path = (self.repo_path / git_path).resolve()
+        """Return the local filesystem path for a catalog git path."""
+        if not (self.repo_path / ".git").exists():
+            self._ensure_main_checkout()
+        branch_name, repo_git_path = self._split_storage_git_path(git_path)
+        self._checkout_catalog_branch(branch_name)
+        path = (self.repo_path / repo_git_path).resolve()
         if not str(path).startswith(str(self.repo_path)) or not path.exists():
             raise FileNotFoundError(git_path)
         return path
@@ -350,52 +421,71 @@ class GitCatalogService:
             return directories
         return sorted(p for p in root.iterdir() if p.is_file() and not p.name.startswith("."))
 
-    async def _upsert_catalog_item(self, kind: str, entry_path: Path, git_path: str, commit_info: dict) -> None:
-        result = await self.db.execute(select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.git_path == git_path))
+    async def _upsert_catalog_item(
+        self,
+        kind: str,
+        entry_path: Path,
+        repo_git_path: str,
+        commit_info: dict,
+        branch_name: str,
+        allow_analysis: bool,
+    ) -> None:
+        storage_git_path = self._storage_git_path(branch_name, repo_git_path)
+        result = await self.db.execute(select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.git_path == storage_git_path))
         item = result.scalar_one_or_none()
         if item is None:
-            item = CatalogItem(id=uuid.uuid4(), kind=kind, git_path=git_path, slug=self._slug(entry_path.stem))
+            item = CatalogItem(id=uuid.uuid4(), kind=kind, git_path=storage_git_path, slug=self._slug(entry_path.stem))
             self.db.add(item)
 
         item.name = self._display_name(entry_path)
         item.slug = self._slug(item.name)
-        item.branch = self.main_branch
+        item.branch = branch_name
         item.author_name = commit_info.get("author_name")
         item.author_email = commit_info.get("author_email")
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
         contributors = commit_info.get("authors") or []
-        item.metadata_json = json.dumps({
+        preview = self._read_preview(entry_path)
+        version = self._extract_version_from_text(preview) or "v01.01.01"
+        meta = self._catalog_metadata(item)
+        meta.update({
             "source": "git",
             "mode": "directory" if entry_path.is_dir() else "file",
+            "repo_git_path": repo_git_path,
             "contributors": contributors,
+            "version": version,
+            "maturity_status": self._catalog_maturity_status(item, meta),
         })
-        if not item.description or not self._has_tags(item.tags):
-            analysis = await self._analyze_catalog_item(kind, item.name, git_path, entry_path)
+        item.metadata_json = json.dumps(meta)
+        if allow_analysis and (not item.description or not self._has_tags(item.tags)):
+            analysis = await self._analyze_catalog_item(kind, item.name, repo_git_path, entry_path)
             if not item.description:
                 item.description = analysis.get("description") or item.description
             if not self._has_tags(item.tags):
                 tags = analysis.get("tags") or []
                 item.tags = json.dumps(tags) if tags else item.tags
+        elif not item.description:
+            item.description = self._first_meaningful_line(preview) or f"Git-backed {kind[:-1] if kind.endswith('s') else kind} from {repo_git_path}"
         item.is_active = True
 
-    async def _upsert_agent_from_git(self, entry_path: Path, git_path: str, commit_info: dict) -> None:
+    async def _upsert_agent_from_git(self, entry_path: Path, repo_git_path: str, commit_info: dict, branch_name: str) -> None:
+        storage_git_path = self._storage_git_path(branch_name, repo_git_path)
         author = await self._ensure_git_author_user(commit_info)
-        result = await self.db.execute(select(Agent).where(Agent.source_git_path == git_path))
+        result = await self.db.execute(select(Agent).where(Agent.source_git_path == storage_git_path))
         agent = result.scalar_one_or_none()
         content = self._read_preview(entry_path)
         name = self._display_name(entry_path)
-        description = self._first_meaningful_line(content) or f"Git-backed agent from {git_path}"
+        description = self._first_meaningful_line(content) or f"Git-backed agent from {repo_git_path}"
         # Prefer the AI-generated catalog summary (already computed for this git_path in
         # the same sync pass) so agent cards match the catalog "agents" tab and never
         # show a name-only / empty description.
         catalog_result = await self.db.execute(
-            select(CatalogItem).where(CatalogItem.kind == "agents", CatalogItem.git_path == git_path)
+            select(CatalogItem).where(CatalogItem.kind == "agents", CatalogItem.git_path == storage_git_path)
         )
         catalog_item = catalog_result.scalar_one_or_none()
         if catalog_item and catalog_item.description:
             description = catalog_item.description
-        attached_files = [{"name": entry_path.name, "type": "agent", "path": git_path}]
+        attached_files = [{"name": entry_path.name, "type": "agent", "path": repo_git_path}]
 
         if agent is None:
             agent = Agent(
@@ -407,7 +497,7 @@ class GitCatalogService:
                 repository_url=self.repo_url,
                 license="MIT",
                 source_kind="agents",
-                source_git_path=git_path,
+                source_git_path=storage_git_path,
                 is_active=True,
             )
             self.db.add(agent)
@@ -416,7 +506,7 @@ class GitCatalogService:
                 id=uuid.uuid4(),
                 agent_id=agent.id,
                 version_number="1.0.0",
-                agent_file_path=git_path,
+                agent_file_path=repo_git_path,
                 description=description,
                 manual=content,
                 is_active=True,
@@ -433,7 +523,9 @@ class GitCatalogService:
         agent.contributors = json.dumps(contributor_names) if contributor_names else None
         agent.attached_files = json.dumps(attached_files)
         agent.source_kind = "agents"
-        agent.source_git_path = git_path
+        agent.source_git_path = storage_git_path
+        agent.source_branch = branch_name
+        agent.maturity_status = self._catalog_maturity_status(catalog_item, self._catalog_metadata(catalog_item)) if catalog_item else self._default_maturity_status(branch_name, name)
         agent.is_active = True
 
     async def _ensure_git_author_user(self, commit_info: dict) -> User:
@@ -462,10 +554,63 @@ class GitCatalogService:
             if item.git_path not in seen_paths:
                 item.is_active = False
 
-        agent_result = await self.db.execute(select(Agent).where(Agent.source_kind == "agents"))
+        agent_result = await self.db.execute(
+            select(Agent).where(
+                Agent.source_kind == "agents",
+                or_(Agent.source_branch.is_(None), Agent.source_branch == "", Agent.source_branch == self.main_branch),
+            )
+        )
         for agent in agent_result.scalars().all():
             if agent.source_git_path not in seen_paths:
                 agent.is_active = False
+
+    async def _sync_uploaded_branch_items(self, kind: str, branch_name: str, saved_paths: List[str]) -> None:
+        entry_git_paths = self._catalog_entry_git_paths(kind, saved_paths)
+        await self._sync_branch_items(branch_name, {kind}, entry_git_paths)
+
+    async def sync_all_personal_branches(self) -> int:
+        """Sync every local personal branch for every catalog kind.
+
+        Runs on the same interval-based background schedule as sync_from_main
+        (see _catalog_sync_loop in main.py), rather than being throttled
+        per-request. Uploads via the web UI already sync immediately
+        (see _sync_uploaded_branch_items), so this periodic resync only needs
+        to catch changes made outside that flow (e.g. a branch updated
+        elsewhere).
+        """
+        try:
+            branches = await asyncio.to_thread(self._list_local_personal_branches)
+        except RuntimeError:
+            return 0
+        all_kinds = set(CATALOG_DEFINITIONS.keys())
+        for branch_name in branches:
+            await self._sync_branch_items(branch_name, all_kinds)
+        return len(branches)
+
+    async def _sync_branch_items(
+        self,
+        branch_name: str,
+        kinds: set[str],
+        allowed_repo_git_paths: Optional[set[str]] = None,
+    ) -> None:
+        try:
+            await asyncio.to_thread(self._checkout_catalog_branch, branch_name)
+            for kind in kinds:
+                definition = CATALOG_DEFINITIONS[kind]
+                entry_paths = await asyncio.to_thread(lambda d=definition: list(self._iter_catalog_paths(d)))
+                for entry_path in entry_paths:
+                    repo_git_path = self._to_git_path(entry_path)
+                    if allowed_repo_git_paths is not None and repo_git_path not in allowed_repo_git_paths:
+                        continue
+                    commit_info = await asyncio.to_thread(self._last_commit_info, repo_git_path)
+                    commit_info["authors"] = await asyncio.to_thread(self._all_authors, repo_git_path)
+                    await self._upsert_catalog_item(kind, entry_path, repo_git_path, commit_info, branch_name, allow_analysis=False)
+                    if kind == "agents":
+                        await self._upsert_agent_from_git(entry_path, repo_git_path, commit_info, branch_name)
+            await self.db.commit()
+        finally:
+            if (self.repo_path / ".git").exists():
+                await asyncio.to_thread(self._checkout_catalog_branch, self.main_branch)
 
     def _write_uploads_to_branch(
         self,
@@ -515,6 +660,62 @@ class GitCatalogService:
             self._run_git(["checkout", "-B", branch_name, remote_branch], cwd=self.repo_path)
             return
         self._run_git(["checkout", "-B", branch_name, f"origin/{self.main_branch}"], cwd=self.repo_path)
+
+    def _checkout_catalog_branch(self, branch_name: Optional[str]) -> None:
+        normalized_branch = str(branch_name or self.main_branch).strip() or self.main_branch
+        if normalized_branch == self.main_branch:
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+            return
+        self._checkout_upload_branch(normalized_branch)
+
+    def _list_local_personal_branches(self) -> List[str]:
+        if not (self.repo_path / ".git").exists():
+            self._ensure_main_checkout()
+        output = self._run_git(
+            ["for-each-ref", "--format=%(refname:short)", f"refs/heads/{self.branch_prefix}", f"refs/remotes/origin/{self.branch_prefix}"],
+            cwd=self.repo_path,
+            capture=True,
+        )
+        branches: List[str] = []
+        seen: set[str] = set()
+        for raw_line in output.splitlines():
+            candidate = raw_line.strip()
+            if not candidate:
+                continue
+            if candidate.startswith("origin/"):
+                candidate = candidate.split("/", 1)[1]
+            if not candidate.startswith(f"{self.branch_prefix}/"):
+                continue
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            branches.append(candidate)
+        return branches
+
+    def _catalog_entry_git_paths(self, kind: str, saved_paths: List[str]) -> set[str]:
+        definition = CATALOG_DEFINITIONS[kind]
+        entry_paths: set[str] = set()
+        for saved_path in saved_paths:
+            posix_path = PurePosixPath(saved_path)
+            entry_paths.add(posix_path.parent.as_posix() if definition.mode == "directories" else saved_path)
+        return entry_paths
+
+    def _storage_git_path(self, branch_name: Optional[str], repo_git_path: str) -> str:
+        normalized_branch = str(branch_name or self.main_branch).strip() or self.main_branch
+        clean_repo_path = repo_git_path.strip()
+        if normalized_branch == self.main_branch:
+            return clean_repo_path
+        return f"{normalized_branch}::{clean_repo_path}"
+
+    def _split_storage_git_path(self, stored_git_path: str) -> tuple[str, str]:
+        raw_value = str(stored_git_path or "").strip()
+        if "::" in raw_value:
+            branch_name, repo_git_path = raw_value.split("::", 1)
+            return (branch_name.strip() or self.main_branch, repo_git_path.strip())
+        return (self.main_branch, raw_value)
+
+    def _repo_git_path(self, stored_git_path: str) -> str:
+        return self._split_storage_git_path(stored_git_path)[1]
 
     def _git_ref_exists(self, ref: str) -> bool:
         result = subprocess.run(
@@ -679,6 +880,94 @@ class GitCatalogService:
             if clean and not clean.startswith("---"):
                 return clean[:500]
         return None
+
+    def _catalog_metadata(self, item: Optional[CatalogItem]) -> dict:
+        if item is None:
+            return {}
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            return meta if isinstance(meta, dict) else {}
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return {}
+
+    def _normalize_maturity_status(self, value: Optional[str]) -> str:
+        candidate = str(value or "").strip().lower()
+        return candidate if candidate in {"new", "trial", "ready"} else "new"
+
+    def _is_certified_branch(self, branch: Optional[str]) -> bool:
+        normalized_branch = str(branch or "").strip().lower()
+        return normalized_branch in {"", self.main_branch.lower()}
+
+    def _suggested_maturity_status(self, item_name: Optional[str]) -> str:
+        name = str(item_name or "").strip()
+        if any(pattern.search(name) for pattern in READY_MATURITY_PATTERNS):
+            return "ready"
+        return "trial"
+
+    def _default_maturity_status(self, branch: Optional[str], item_name: Optional[str] = None) -> str:
+        return self._suggested_maturity_status(item_name)
+
+    def _catalog_maturity_tier(self, branch: Optional[str]) -> str:
+        return "certified" if self._is_certified_branch(branch) else "personal"
+
+    def _catalog_maturity_status(self, item: Optional[CatalogItem], meta: Optional[dict] = None) -> str:
+        raw_meta = meta if isinstance(meta, dict) else self._catalog_metadata(item)
+        branch = item.branch if item else None
+        item_name = item.name if item else None
+        candidate = str(raw_meta.get("maturity_status") or "").strip().lower()
+        if candidate in {"new", "trial", "ready"}:
+            # Trust any explicitly persisted status (e.g. from a manual edit) as-is.
+            return candidate
+        return self._default_maturity_status(branch, item_name)
+
+    async def _resolve_item_version(self, item: CatalogItem) -> str:
+        """Resolve catalog item version from metadata or item content with fallback."""
+        # 1) Metadata version if present.
+        try:
+            meta = json.loads(item.metadata_json) if item.metadata_json else {}
+            if isinstance(meta, dict):
+                meta_version = meta.get("version")
+                if isinstance(meta_version, str) and meta_version.strip():
+                    return self._normalize_version_string(meta_version)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            pass
+
+        # 2) Parse from the file/folder content.
+        try:
+            path = await asyncio.to_thread(self.resolve_catalog_path, item.git_path)
+            preview = await asyncio.to_thread(self._read_preview, path)
+            parsed = self._extract_version_from_text(preview)
+            if parsed:
+                return parsed
+        except (RuntimeError, FileNotFoundError):
+            pass
+
+        # 3) Deterministic fallback.
+        return "v01.01.01"
+
+    def _extract_version_from_text(self, text: str) -> Optional[str]:
+        if not text:
+            return None
+        patterns = [
+            r"(?im)^\s*(?:version|ver)\s*[:=]\s*v?(\d{1,3})(?:\.(\d{1,3}))?(?:\.(\d{1,3}))?\b",
+            r"(?i)\bv(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+            r"(?i)\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b",
+        ]
+        for pat in patterns:
+            match = re.search(pat, text)
+            if not match:
+                continue
+            major = int(match.group(1) or 1)
+            minor = int(match.group(2) or 1)
+            patch = int(match.group(3) or 1)
+            return f"v{major:02d}.{minor:02d}.{patch:02d}"
+        return None
+
+    def _normalize_version_string(self, value: str) -> str:
+        parsed = self._extract_version_from_text(str(value))
+        if parsed:
+            return parsed
+        return "v01.01.01"
 
     def _has_tags(self, raw_tags: Optional[str]) -> bool:
         if not raw_tags:
