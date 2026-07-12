@@ -78,3 +78,12 @@ def include_routes():
         api_router.include_router(users_routes, prefix="/users", tags=["Users"])
     except ImportError:
         pass
+
+    # Import extension version-check routes (used by the AAP VS Code extension
+    # to detect updates and by the store's "Download Extension" download flow)
+    try:
+        from .extension import router as extension_routes
+        api_router.include_router(extension_routes, tags=["Extension"])
+        print("[Routes] ✓ Extension routes registered")
+    except ImportError as e:
+        print(f"[Routes] ✗ Failed to import extension routes: {e}")

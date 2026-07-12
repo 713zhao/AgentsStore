@@ -396,7 +396,7 @@ function renderCatalogItem(item) {
             <button class="comment-count-btn" onclick="event.stopPropagation(); openCatalogCommentsModal('${id}', '${name}')" aria-label="${comments} comments">💬 ${comments}</button>
         </div>
         <div class="card-actions">
-            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); installCatalogItem('${id}', '${name}')">Install</button>
+            <button class="btn btn-sm btn-secondary" onclick="event.stopPropagation(); openCatalogInstallConfirm('${id}', '${name}')">Install</button>
         </div>
     </div>
 </article>`;
@@ -437,7 +437,12 @@ async function installCatalogItem(itemId, itemName) {
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `${itemName || 'catalog-item'}.zip`;
+        // Filename is derived from the Content-Disposition header set by the
+        // backend, which always pins the exact resolved version — never a
+        // static/"latest" name — so the same fetch below re-reads it.
+        const disposition = resp.headers.get('Content-Disposition') || '';
+        const match = /filename="?([^"]+)"?/i.exec(disposition);
+        link.download = match ? match[1] : `${itemName || 'catalog-item'}.zip`;
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -446,6 +451,69 @@ async function installCatalogItem(itemId, itemName) {
     } catch (error) {
         showNotification('Install download failed: ' + error.message, 'error');
     }
+}
+
+// ============================================================
+// Catalog Install — read-instructions confirmation gate
+// Users must open the manual/instructions and tick the confirm box before
+// the Download button is enabled. Prevents blind one-click downloads.
+// ============================================================
+
+let _catalogInstallPending = null;
+
+async function openCatalogInstallConfirm(itemId, itemName) {
+    const modal = document.getElementById('catalogInstallConfirmModal');
+    if (!modal) return;
+    _catalogInstallPending = { id: itemId, name: itemName };
+
+    const nameEl = document.getElementById('catalogInstallConfirmName');
+    const versionEl = document.getElementById('catalogInstallConfirmVersion');
+    const bodyEl = document.getElementById('catalogInstallConfirmBody');
+    const checkEl = document.getElementById('catalogInstallConfirmCheck');
+    if (nameEl) nameEl.textContent = itemName || 'this item';
+    if (versionEl) versionEl.textContent = '';
+    if (checkEl) checkEl.checked = false;
+    if (bodyEl) bodyEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading instructions…</p></div>';
+    updateCatalogInstallConfirmState();
+    modal.style.display = 'flex';
+
+    try {
+        const r = await fetch(`${API_BASE_URL}/catalog/detail/${encodeURIComponent(itemId)}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const item = await r.json();
+        if (versionEl) versionEl.textContent = item.version || 'v01.01.01';
+        if (bodyEl) {
+            bodyEl.innerHTML = item.content
+                ? _renderMarkdownInSpa(item.content)
+                : '<p style="color:var(--text-muted);font-style:italic">No instructions/content available for this item.</p>';
+        }
+    } catch (err) {
+        if (bodyEl) bodyEl.innerHTML = '<p class="error-message">Failed to load instructions: ' + escapeHtml(err.message) + '</p>';
+    }
+}
+
+function closeCatalogInstallConfirmModal() {
+    const modal = document.getElementById('catalogInstallConfirmModal');
+    if (modal) modal.style.display = 'none';
+    _catalogInstallPending = null;
+}
+
+function updateCatalogInstallConfirmState() {
+    const checked = !!document.getElementById('catalogInstallConfirmCheck')?.checked;
+    const btn = document.getElementById('catalogInstallConfirmBtn');
+    if (btn) {
+        btn.disabled = !checked;
+        btn.classList.toggle('btn-disabled', !checked);
+        btn.setAttribute('aria-disabled', checked ? 'false' : 'true');
+    }
+}
+
+async function confirmCatalogInstallDownload() {
+    const btn = document.getElementById('catalogInstallConfirmBtn');
+    if (!_catalogInstallPending || (btn && btn.disabled)) return;
+    const { id, name } = _catalogInstallPending;
+    closeCatalogInstallConfirmModal();
+    await installCatalogItem(id, name);
 }
 
 function openPublishForKind(kind) {
@@ -844,7 +912,7 @@ async function showCatalogDetail(itemId) {
             ${maturityBadges}
     </div>
     <div class="detail-header-actions">
-      <button class="btn btn-primary" onclick='installCatalogItem(${idArg}, ${nameArg})'>Install</button>
+      <button class="btn btn-primary" onclick='openCatalogInstallConfirm(${idArg}, ${nameArg})'>Install</button>
       <button id="spaLikeBtn" class="like-btn" data-id="${_e(item.id)}" data-liked="false"
         onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
       <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>

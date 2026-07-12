@@ -920,6 +920,10 @@ class GitCatalogService:
             return candidate
         return self._default_maturity_status(branch, item_name)
 
+    async def resolve_version(self, item: CatalogItem) -> str:
+        """Public wrapper: resolve the exact version number for a catalog item."""
+        return await self._resolve_item_version(item)
+
     async def _resolve_item_version(self, item: CatalogItem) -> str:
         """Resolve catalog item version from metadata or item content with fallback."""
         # 1) Metadata version if present.

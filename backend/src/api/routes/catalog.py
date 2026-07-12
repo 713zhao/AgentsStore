@@ -367,6 +367,11 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
     except (RuntimeError, FileNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
+    # Always pin the downloaded archive to the resolved version number — never
+    # ship an unversioned "latest" filename that could silently overwrite an
+    # older download or leave users unsure which revision they installed.
+    version = await svc.resolve_version(item)
+
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
         if path.is_file():
@@ -376,7 +381,7 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
                 if child.is_file():
                     archive.write(child, arcname=child.relative_to(path.parent).as_posix())
     zip_buffer.seek(0)
-    filename = f"{item.kind}-{item.slug}.zip"
+    filename = f"{item.kind}-{item.slug}-{version}.zip"
     return StreamingResponse(
         iter([zip_buffer.getvalue()]),
         media_type="application/zip",
