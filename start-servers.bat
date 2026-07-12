@@ -18,19 +18,12 @@ timeout /t 1 /nobreak >nul
 REM Start Backend (FastAPI on port 8001)
 echo.
 echo Starting Backend (FastAPI on port 8001)...
-REM %~dp0 = this script's own folder, so it works no matter where the repo is
-REM cloned (previously hardcoded to c:\Projects\AgentsStore, which silently
-REM failed - backend never started - on any other machine/path).
-if not exist "%~dp0.venv\Scripts\python.exe" (
-    echo [!] .venv not found at %~dp0.venv - create it first: python -m venv .venv ^&^& .venv\Scripts\pip install -r backend\requirements.txt
-    goto :eof
-)
-start "AgentsStore Backend" cmd /c "cd /d "%~dp0" && .venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001"
+start "AgentsStore Backend" cmd /c "cd c:\Projects\AgentsStore && .venv\Scripts\python -m uvicorn backend.src.main:app --host 0.0.0.0 --port 8001"
 timeout /t 2 /nobreak >nul
 
 REM Start Frontend (HTTP Server on port 3000)
 echo Starting Frontend (HTTP Server on port 3000)...
-start "AgentsStore Frontend" cmd /c "cd /d "%~dp0frontend" && "%~dp0.venv\Scripts\python" serve.py 3000"
+start "AgentsStore Frontend" cmd /c "cd c:\Projects\AgentsStore\frontend && C:\Projects\AgentsStore\.venv\Scripts\python serve.py 3000"
 timeout /t 2 /nobreak >nul
 
 echo.
