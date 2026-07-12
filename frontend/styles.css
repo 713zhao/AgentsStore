@@ -479,6 +479,17 @@ body {
 .btn-success:hover { background: #16a34a; color: #fff; border-color: #16a34a; }
 .btn-success:disabled { background: #dcfce7; color: #16a34a; border-color: #86efac; cursor: not-allowed; opacity: 1; }
 
+/* Greyed-out state for the AAP extension download link/button until the user
+   has ticked "I have read the instructions" (and, for <a> tags, the real
+   version-specific URL has loaded — never falls back to an unversioned link). */
+.btn-disabled,
+.btn-primary[aria-disabled="true"],
+.btn-secondary[aria-disabled="true"] {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
 .btn-link {
     background: transparent;
     color: #2563eb;

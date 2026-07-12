@@ -113,11 +113,11 @@
             <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
                 <button class="btn-primary" id="uploadToggleBtn">+ Upload Agent</button>
                 <button class="btn-primary" id="installAllBtn" style="display:none;">📥 Install All</button>
-                <a class="btn-secondary" id="downloadExtensionBtn" href="/downloads/aap-latest.vsix" download="aap.vsix"
-                   style="text-decoration:none;display:inline-flex;align-items:center;gap:0.4rem;"
+                <button class="btn-secondary" id="downloadExtensionBtn"
+                   style="display:inline-flex;align-items:center;gap:0.4rem;"
                    title="Download the AAP (Aumo Assist Panel) VS Code extension — install/sync agents from this store directly inside VS Code.">
                     ⬇️ <span id="downloadExtensionBtnLabel">Download Extension</span>
-                </a>
+                </button>
             </div>
         </div>
 
@@ -157,11 +157,104 @@
 <!-- Notifications -->
 <div id="notify" aria-live="polite"></div>
 
+<!-- AAP Extension Install Instructions Modal -->
+<div id="aapInstallModal" class="modal" style="display:none">
+    <div class="modal-content" style="max-width:580px">
+        <button class="close" onclick="closeAapInstallModal()">&times;</button>
+        <h2 style="margin-top:0">📦 Install AAP Extension</h2>
+        <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
+            AAP (Aumo Assist Panel) is a <strong>VS Code extension</strong> (<code>.vsix</code>).
+            Follow the steps below to install it correctly inside VS Code.
+        </p>
+
+        <div style="display:flex;flex-direction:column;gap:14px;margin-top:12px;font-size:0.9rem">
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">1</div>
+                <div><strong>Download the extension file</strong><br><span style="color:var(--text-muted)">Click the button below — save the <code id="aapVsixFilename">aap.vsix</code> file anywhere on your PC.</span></div>
+            </div>
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">2</div>
+                <div><strong>Open VS Code</strong><br><span style="color:var(--text-muted)">Open the <strong>Command Palette</strong> with <kbd>Ctrl+Shift+P</kbd> (or <kbd>F1</kbd>).</span></div>
+            </div>
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">3</div>
+                <div><strong>Run "Install from VSIX…"</strong><br><span style="color:var(--text-muted)">Type <kbd>Extensions: Install from VSIX</kbd> and press <kbd>Enter</kbd>. Browse to the downloaded file and select it.</span></div>
+            </div>
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <div style="min-width:28px;height:28px;border-radius:50%;background:var(--primary,#4a90d9);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:0.85rem">4</div>
+                <div><strong>Reload VS Code</strong><br><span style="color:var(--text-muted)">When prompted, click <strong>Reload Now</strong> — or open the Command Palette and run <kbd>Developer: Reload Window</kbd>.</span></div>
+            </div>
+        </div>
+
+        <p style="margin-top:16px;font-size:0.8rem;color:var(--text-muted)">
+            ⚠️ Do <strong>not</strong> double-click the <code>.vsix</code> file in Windows Explorer — that opens Visual Studio's installer and will fail.
+        </p>
+
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:0.85rem;cursor:pointer">
+            <input type="checkbox" id="aapReadConfirm" style="margin-top:3px" />
+            <span>I have read and understood the installation steps above.</span>
+        </label>
+        <p id="aapDownloadHint" style="margin:4px 0 0;font-size:0.78rem;color:var(--text-muted)">Loading the current version…</p>
+
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
+            <button class="btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
+            <a href="#" id="aapDownloadLink" class="btn-primary btn-disabled" aria-disabled="true" download="aap.vsix" style="text-decoration:none">⬇ Download</a>
+        </div>
+    </div>
+</div>
+
 <script src="../js/auth.js"></script>
 <script src="../js/agent-list.js"></script>
 <script src="../js/upload.js"></script>
 <script>
-// Show the current AAP extension version and point the download link at the exact versioned file
+// Show the current AAP extension version, then only allow download once the
+// user has ticked "I have read the instructions" — the button always points
+// at the exact versioned file returned by the API, never a static "latest" link.
+let _aapVersionLoaded = false;
+let _aapDownloadUrl = '';
+
+function updateAapDownloadButtonState() {
+    const link = document.getElementById('aapDownloadLink');
+    const hint = document.getElementById('aapDownloadHint');
+    const confirmed = document.getElementById('aapReadConfirm').checked;
+    const ready = confirmed && _aapVersionLoaded;
+    if (link) {
+        link.classList.toggle('btn-disabled', !ready);
+        link.setAttribute('aria-disabled', ready ? 'false' : 'true');
+        link.href = ready ? _aapDownloadUrl : '#';
+    }
+    if (hint) {
+        if (!_aapVersionLoaded) {
+            hint.textContent = 'Loading the current version…';
+        } else if (!confirmed) {
+            hint.textContent = 'Tick the box above to enable the download.';
+        } else {
+            hint.textContent = '';
+        }
+    }
+}
+
+function closeAapInstallModal() {
+    document.getElementById('aapInstallModal').style.display = 'none';
+}
+
+document.getElementById('downloadExtensionBtn').addEventListener('click', function() {
+    document.getElementById('aapReadConfirm').checked = false;
+    updateAapDownloadButtonState();
+    document.getElementById('aapInstallModal').style.display = 'flex';
+});
+document.getElementById('aapInstallModal').addEventListener('click', function(e) {
+    if (e.target === this) closeAapInstallModal();
+});
+document.getElementById('aapReadConfirm').addEventListener('change', updateAapDownloadButtonState);
+document.getElementById('aapDownloadLink').addEventListener('click', function(e) {
+    if (this.getAttribute('aria-disabled') === 'true') {
+        e.preventDefault();
+        return;
+    }
+    closeAapInstallModal();
+});
+
 (async function loadExtensionVersion() {
     try {
         const base = `http://${window.location.hostname}:8001/api`;
@@ -169,15 +262,19 @@
         if (!res.ok) return;
         const data = await res.json();
         const filename = data.download_url.split('/').pop();
-        const btn = document.getElementById('downloadExtensionBtn');
-        if (btn) {
-            btn.href = data.download_url;
-            btn.setAttribute('download', filename);
-        }
+        _aapDownloadUrl = data.download_url;
+        _aapVersionLoaded = true;
+        const filenameEl = document.getElementById('aapVsixFilename');
+        if (filenameEl) filenameEl.textContent = filename;
+        const link = document.getElementById('aapDownloadLink');
+        if (link) link.setAttribute('download', filename);
         const label = document.getElementById('downloadExtensionBtnLabel');
         if (label) label.textContent = `Download Extension (v${data.version})`;
+        updateAapDownloadButtonState();
     } catch (e) {
         console.warn('Could not load extension version:', e);
+        const hint = document.getElementById('aapDownloadHint');
+        if (hint) hint.textContent = '⚠️ Could not determine the current version — please try again later.';
     }
 })();
 </script>

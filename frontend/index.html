@@ -448,9 +448,15 @@
             ⚠️ Do <strong>not</strong> double-click the <code>.vsix</code> file in Windows Explorer — that opens Visual Studio's installer and will fail.
         </p>
 
+        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:0.85rem;cursor:pointer">
+            <input type="checkbox" id="aapReadConfirm" style="margin-top:3px" />
+            <span>I have read and understood the installation steps above.</span>
+        </label>
+        <p id="aapDownloadHint" style="margin:4px 0 0;font-size:0.78rem;color:var(--text-muted)">Loading the current version…</p>
+
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
             <button class="btn btn-secondary" onclick="closeAapInstallModal()">Cancel</button>
-            <a href="/downloads/aap-latest.vsix" id="aapDownloadBtn" class="btn btn-primary" download="aap.vsix" onclick="closeAapInstallModal()">⬇ Download latest</a>
+            <a href="#" id="aapDownloadBtn" class="btn btn-primary btn-disabled" aria-disabled="true" download="aap.vsix">⬇ Download</a>
         </div>
     </div>
 </div>
@@ -504,8 +510,35 @@
 
 <script>
 // AAP Extension install modal
+let _aapVersionLoaded = false;
+let _aapDownloadUrl = '';
+let _aapFilename = 'aap.vsix';
+
+function updateAapDownloadButtonState() {
+    const btn = document.getElementById('aapDownloadBtn');
+    const hint = document.getElementById('aapDownloadHint');
+    const confirmed = document.getElementById('aapReadConfirm').checked;
+    const ready = confirmed && _aapVersionLoaded;
+    if (btn) {
+        btn.classList.toggle('btn-disabled', !ready);
+        btn.setAttribute('aria-disabled', ready ? 'false' : 'true');
+        btn.href = ready ? _aapDownloadUrl : '#';
+    }
+    if (hint) {
+        if (!_aapVersionLoaded) {
+            hint.textContent = 'Loading the current version…';
+        } else if (!confirmed) {
+            hint.textContent = 'Tick the box above to enable the download.';
+        } else {
+            hint.textContent = '';
+        }
+    }
+}
+
 document.getElementById('downloadExtensionLink').addEventListener('click', function(e) {
     e.preventDefault();
+    document.getElementById('aapReadConfirm').checked = false;
+    updateAapDownloadButtonState();
     document.getElementById('aapInstallModal').style.display = 'flex';
 });
 function closeAapInstallModal() {
@@ -513,6 +546,14 @@ function closeAapInstallModal() {
 }
 document.getElementById('aapInstallModal').addEventListener('click', function(e) {
     if (e.target === this) closeAapInstallModal();
+});
+document.getElementById('aapReadConfirm').addEventListener('change', updateAapDownloadButtonState);
+document.getElementById('aapDownloadBtn').addEventListener('click', function(e) {
+    if (this.getAttribute('aria-disabled') === 'true') {
+        e.preventDefault();
+        return;
+    }
+    closeAapInstallModal();
 });
 </script>
 <script src="/js/auth.js"></script>
@@ -537,12 +578,17 @@ document.getElementById('aapInstallModal').addEventListener('click', function(e)
         if (filenameEl) filenameEl.textContent = filename;
         const downloadBtn = document.getElementById('aapDownloadBtn');
         if (downloadBtn) {
-            downloadBtn.href = downloadUrl;
+            _aapDownloadUrl = downloadUrl;
+            _aapFilename = filename;
+            _aapVersionLoaded = true;
             downloadBtn.setAttribute('download', filename);
             downloadBtn.textContent = `⬇ Download v${version}`;
+            updateAapDownloadButtonState();
         }
     } catch (e) {
         console.warn('Could not load extension version:', e);
+        const hint = document.getElementById('aapDownloadHint');
+        if (hint) hint.textContent = '⚠️ Could not determine the current version — please try again later.';
     }
 })();
 </script>
