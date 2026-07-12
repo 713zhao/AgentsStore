@@ -242,6 +242,7 @@ document.getElementById('downloadExtensionBtn').addEventListener('click', functi
     document.getElementById('aapReadConfirm').checked = false;
     updateAapDownloadButtonState();
     document.getElementById('aapInstallModal').style.display = 'flex';
+    if (!_aapVersionLoaded) loadExtensionVersion();
 });
 document.getElementById('aapInstallModal').addEventListener('click', function(e) {
     if (e.target === this) closeAapInstallModal();
@@ -255,11 +256,19 @@ document.getElementById('aapDownloadLink').addEventListener('click', function(e)
     closeAapInstallModal();
 });
 
-(async function loadExtensionVersion() {
+// Callable multiple times (page load + each time the modal opens without a
+// prior success) so a temporarily-unreachable backend self-heals — the button
+// never falls back to an unversioned link, it just keeps retrying.
+let _aapVersionLoading = false;
+async function loadExtensionVersion() {
+    if (_aapVersionLoading || _aapVersionLoaded) return;
+    _aapVersionLoading = true;
+    const hint = document.getElementById('aapDownloadHint');
+    if (hint && !_aapVersionLoaded) hint.textContent = 'Loading the current version…';
     try {
         const base = `http://${window.location.hostname}:8001/api`;
         const res = await fetch(`${base}/extension-version`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const filename = data.download_url.split('/').pop();
         _aapDownloadUrl = data.download_url;
@@ -273,10 +282,12 @@ document.getElementById('aapDownloadLink').addEventListener('click', function(e)
         updateAapDownloadButtonState();
     } catch (e) {
         console.warn('Could not load extension version:', e);
-        const hint = document.getElementById('aapDownloadHint');
-        if (hint) hint.textContent = '⚠️ Could not determine the current version — please try again later.';
+        if (hint) hint.textContent = '⚠️ Could not reach the store — open this dialog again to retry.';
+    } finally {
+        _aapVersionLoading = false;
     }
-})();
+}
+loadExtensionVersion();
 </script>
 </body>
 </html>

@@ -540,6 +540,7 @@ document.getElementById('downloadExtensionLink').addEventListener('click', funct
     document.getElementById('aapReadConfirm').checked = false;
     updateAapDownloadButtonState();
     document.getElementById('aapInstallModal').style.display = 'flex';
+    if (!_aapVersionLoaded) loadExtensionVersion();
 });
 function closeAapInstallModal() {
     document.getElementById('aapInstallModal').style.display = 'none';
@@ -565,11 +566,19 @@ document.getElementById('aapDownloadBtn').addEventListener('click', function(e) 
 <script src="/js/install-modal.js"></script>
 <script src="/js/app.js"></script>
 <script>
-// Show the current AAP extension version and the exact versioned filename
-(async function loadExtensionVersion() {
+// Show the current AAP extension version and the exact versioned filename.
+// Callable multiple times (page load + each time the modal opens without a
+// prior success) so a temporarily-unreachable backend self-heals — the button
+// never falls back to an unversioned link, it just keeps retrying.
+let _aapVersionLoading = false;
+async function loadExtensionVersion() {
+    if (_aapVersionLoading || _aapVersionLoaded) return;
+    _aapVersionLoading = true;
+    const hint = document.getElementById('aapDownloadHint');
+    if (hint && !_aapVersionLoaded) hint.textContent = 'Loading the current version…';
     try {
         const res = await fetch(`${API_BASE_URL}/extension-version`);
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const version = data.version;
         const downloadUrl = data.download_url;
@@ -587,10 +596,12 @@ document.getElementById('aapDownloadBtn').addEventListener('click', function(e) 
         }
     } catch (e) {
         console.warn('Could not load extension version:', e);
-        const hint = document.getElementById('aapDownloadHint');
-        if (hint) hint.textContent = '⚠️ Could not determine the current version — please try again later.';
+        if (hint) hint.textContent = '⚠️ Could not reach the store — open this dialog again to retry.';
+    } finally {
+        _aapVersionLoading = false;
     }
-})();
+}
+loadExtensionVersion();
 </script>
 </body>
 </html>
