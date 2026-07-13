@@ -578,7 +578,8 @@ document.getElementById('aapDownloadBtn').addEventListener('click', function(e) 
         e.preventDefault();
         return;
     }
-    closeAapInstallModal();
+    // Keep the modal open after download so the user can still refer to the
+    // installation steps above (Cancel / X / backdrop click still close it).
 });
 </script>
 <script src="/js/auth.js"></script>
