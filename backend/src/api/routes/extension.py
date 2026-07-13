@@ -11,7 +11,7 @@ router = APIRouter()
 
 # ── Update VERSION when a new VSIX is published to frontend/downloads/. ───────
 # ── DOWNLOAD_URL is derived from it, e.g. "0.8.8" -> aap-0.8.8.vsix. ──────────
-VERSION = "0.8.39"
+VERSION = "0.8.40"
 DOWNLOAD_URL = f"/downloads/aap-{VERSION}.vsix"
 # ──────────────────────────────────────────────────────────────────────────────
 
