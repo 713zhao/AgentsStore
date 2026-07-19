@@ -121,6 +121,8 @@ class FileProcessorService:
 
         return {
             "agent_file_path": agent_file_path,
+            "skills_file_path": skills_folder_name,
+            "tools_file_path": tools_folder_name,
             "skills_folder_name": skills_folder_name,
             "tools_folder_name": tools_folder_name,
             "description": llm_result.get("description", ""),

@@ -23,7 +23,7 @@ from ...database import get_db
 from ...models import Agent, AgentComment, AgentVersion, User
 from ...services.agent_service import AgentService
 from ...services.file_processor import FileProcessorService
-from ...services.file_validator import FileValidationService
+from ...services.file_validator import FileValidationError, FileValidationService
 from ...services.versioning_service import VersioningService
 from ...services.llm_service import LLMService
 from ...schemas import AgentListResponse, AgentDetailResponse, AgentCreateResponse, AgentResponse, AgentUpdateRequest, AgentVersionResponse, CommentCreate, CommentResponse
@@ -693,6 +693,24 @@ async def create_agent(
     # Normalize contributors: strip blank entries
     clean_contributors = [c.strip() for c in (contributors or []) if c and c.strip()]
 
+    # Tool/script attachments are temporarily disabled while stronger content scanning is rolled out.
+    if tool_files and any((f.filename or "").strip() for f in tool_files):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tool/script attachments are temporarily disabled. Please contact the AI community for help.",
+        )
+
+    # Validate size/type/malicious-content before anything is written to disk or git.
+    validator = FileValidationService()
+    try:
+        await validator.validate_single_file(agent_file)
+        if skill_files:
+            await validator.validate_files(skill_files)
+        if tool_files:
+            await validator.validate_files(tool_files)
+    except FileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": exc.code, "message": exc.message})
+
     # Read once for version detection, then rewind for git upload / processing.
     raw_agent_bytes = await agent_file.read()
     try:
@@ -808,8 +826,11 @@ async def create_agent(
         )
 
     processor = FileProcessorService()
-    first_skill_file = skill_files[0] if skill_files else None
-    processed = await processor.process_agent_upload(agent_file, first_skill_file)
+    processed = await processor.process_agent_upload(
+        agent_file=agent_file,
+        skills_files=skill_files,
+        tool_files=tool_files,
+    )
 
     # Prefer the user-edited description from the form; fall back to LLM result
     final_description = (description.strip() if description and description.strip()
@@ -849,8 +870,12 @@ async def create_agent(
             attached_files=git_attached_files or None,
             source_git_path=git_agent_path,
             source_branch=git_agent_branch,
-            agent_file_path=git_agent_path or processed["agent_file_path"],
-            skills_file_path=git_skills_path or processed["skills_file_path"],
+            agent_file_path=git_agent_path or processed.get("agent_file_path"),
+            skills_file_path=(
+                git_skills_path
+                or processed.get("skills_file_path")
+                or processed.get("skills_folder_name")
+            ),
             tools_file_path=git_tools_path,
             version_number=explicit_version,
         )
@@ -874,9 +899,17 @@ async def create_agent(
             license=license or "MIT",
             contributors=clean_contributors or None,
             attached_files=git_attached_files or None,
-            agent_file_path=git_agent_path or processed["agent_file_path"],
-            skills_file_path=git_skills_path or processed["skills_file_path"],
-            tools_file_path=git_tools_path,
+            agent_file_path=git_agent_path or processed.get("agent_file_path"),
+            skills_file_path=(
+                git_skills_path
+                or processed.get("skills_file_path")
+                or processed.get("skills_folder_name")
+            ),
+            tools_file_path=(
+                git_tools_path
+                or processed.get("tools_file_path")
+                or processed.get("tools_folder_name")
+            ),
             initial_version=current_version,
             source_branch=git_agent_branch,
         )

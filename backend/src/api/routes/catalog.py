@@ -15,6 +15,7 @@ from ...database import get_db
 from ...models import Agent, CatalogItem, CatalogItemComment, CatalogItemLike, User
 from ...schemas import CatalogCommentResponse, CatalogListResponse, CatalogUploadResponse, LikeRequest, LikeResponse
 from ...security.jwt_handler import decode_access_token
+from ...services.file_validator import FileValidationError, FileValidationService
 from ...services.git_catalog_service import CATALOG_KINDS, GitCatalogService
 
 router = APIRouter()
@@ -228,6 +229,7 @@ async def edit_catalog_item(
             category=payload.get("category") if can_edit_content else None,
             contributors=contributors if can_edit_content else None,
             maturity_status=payload.get("maturity_status"),
+            is_maintainer=user.is_maintainer,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
@@ -262,6 +264,11 @@ async def upload_catalog_item(
 ):
     if kind not in CATALOG_KINDS:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    if kind == "scripts":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Script uploads are temporarily disabled while we roll out stronger content scanning. Please contact the AI community for help.",
+        )
     user = await _get_current_user(request, db)
     if item_name and item_name.strip():
         conflict = await _catalog_name_conflicts(kind, item_name, user, db)
@@ -275,6 +282,11 @@ async def upload_catalog_item(
                 },
             )
     username = user.username or user.email.split("@", 1)[0]
+    validator = FileValidationService()
+    try:
+        await validator.validate_files(files)
+    except FileValidationError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": exc.code, "message": exc.message})
     svc = GitCatalogService(db)
     try:
         return await svc.upload_files(kind=kind, username=username, email=user.email, files=files, item_name=item_name)

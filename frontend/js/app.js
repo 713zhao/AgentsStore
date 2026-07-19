@@ -3,9 +3,39 @@
  * Vanilla JavaScript SPA for VS Code Agent Discovery and Management
  */
 
-// API Configuration - detect backend URL dynamically
-// Use the same host but port 8001 for the API backend
-const API_BASE_URL = `http://${window.location.hostname}:8001/api`;
+// API configuration with runtime fallback between common local/proxy setups.
+function _normalizeApiBase(url) {
+    if (!url || typeof url !== "string") return null;
+    return url.replace(/\/+$/, "");
+}
+
+function _buildApiBaseCandidates() {
+    const protocol = window.location.protocol || "http:";
+    const host = window.location.hostname || "localhost";
+    const preferred = _normalizeApiBase("http://localhost:8001/api");
+    const explicitRaw = _normalizeApiBase(window.__API_BASE_URL__);
+    const explicit = (
+        explicitRaw
+        && explicitRaw.includes(":8001")
+        && (explicitRaw.includes("localhost") || explicitRaw.includes("127.0.0.1"))
+    ) ? explicitRaw : null;
+
+    // Drop potentially stale persisted API overrides from previous sessions.
+    try { localStorage.removeItem("api_base_url"); } catch (_) {}
+
+    const candidates = [
+        explicit,
+        preferred,
+        _normalizeApiBase("http://127.0.0.1:8001/api"),
+        _normalizeApiBase(`${protocol}//${host}:8001/api`),
+        _normalizeApiBase("http://localhost:8001/api"),
+    ].filter(Boolean);
+
+    return [...new Set(candidates)];
+}
+
+const API_BASE_CANDIDATES = _buildApiBaseCandidates();
+const API_BASE_URL = API_BASE_CANDIDATES[0] || `http://${window.location.hostname}:8001/api`;
 const API_TIMEOUT = 30000;
 
 // State Management
@@ -20,17 +50,85 @@ const state = {
 
 let _publishInProgress = false;
 
+/**
+ * Normalize a FastAPI error `detail` payload (string | {code,message} | list of
+ * validation error objects) into a human-readable string. Prevents
+ * "[object Object]" from leaking into notifications when `detail` is an object.
+ */
+function _extractDetailMessage(detail) {
+    if (!detail) return null;
+    if (typeof detail === 'string') return detail;
+    if (Array.isArray(detail)) {
+        return detail
+            .map(d => (d && typeof d.msg === 'string') ? d.msg.replace(/^Value error, /, '') : JSON.stringify(d))
+            .join('. ');
+    }
+    if (typeof detail === 'object') {
+        if (typeof detail.message === 'string') return detail.message;
+        try { return JSON.stringify(detail); } catch (_) { return String(detail); }
+    }
+    return String(detail);
+}
+
 // ============================================================
 // API Client
 // ============================================================
 
 class APIClient {
-    constructor(baseURL) {
+    constructor(baseURL, fallbackBases = []) {
         this.baseURL = baseURL;
+        this.baseCandidates = [baseURL, ...fallbackBases].filter(Boolean);
+    }
+
+    _withTimeout(promise) {
+        return Promise.race([
+            promise,
+            new Promise((_, reject) =>
+                setTimeout(() => reject(new Error("Request timeout")), API_TIMEOUT)
+            ),
+        ]);
+    }
+
+    _isRetryableNetworkError(error) {
+        if (!error) return false;
+        const message = String(error.message || "").toLowerCase();
+        return (
+            !error.status
+            && (
+                message.includes("failed to fetch")
+                || message.includes("networkerror")
+                || message.includes("load failed")
+                || message.includes("err_connection")
+                || message.includes("request timeout")
+            )
+        );
+    }
+
+    async _fetchWithFallback(endpoint, options) {
+        const lastIndex = this.baseCandidates.length - 1;
+
+        for (let i = 0; i < this.baseCandidates.length; i += 1) {
+            const base = this.baseCandidates[i];
+            try {
+                const response = await this._withTimeout(fetch(`${base}${endpoint}`, options));
+                if (this.baseURL !== base) {
+                    this.baseURL = base;
+                }
+                return response;
+            } catch (error) {
+                const canRetry = i < lastIndex && this._isRetryableNetworkError(error);
+                if (canRetry) {
+                    console.warn(`API request failed via ${base}, retrying with fallback...`, error);
+                    continue;
+                }
+                throw error;
+            }
+        }
+
+        throw new Error("API request failed: no reachable backend URL");
     }
 
     async request(endpoint, options = {}) {
-        const url = `${this.baseURL}${endpoint}`;
         const headers = {
             "Content-Type": "application/json",
             ...options.headers,
@@ -48,12 +146,7 @@ class APIClient {
         };
 
         try {
-            const response = await Promise.race([
-                fetch(url, config),
-                new Promise((_, reject) =>
-                    setTimeout(() => reject(new Error("Request timeout")), API_TIMEOUT)
-                ),
-            ]);
+            const response = await this._fetchWithFallback(endpoint, config);
 
             if (!response.ok) {
                 if (response.status === 401) {
@@ -101,7 +194,7 @@ class APIClient {
             headers["Authorization"] = `Bearer ${token}`;
         }
 
-        const response = await fetch(`${this.baseURL}${endpoint}`, {
+        const response = await this._fetchWithFallback(endpoint, {
             method: "POST",
             headers,
             body: formData,
@@ -110,15 +203,43 @@ class APIClient {
 
         if (!response.ok) {
             let errBody = '';
+            let parsed = null;
             try { errBody = await response.text(); } catch (_) {}
-            throw new Error(errBody || `Upload failed: ${response.status} ${response.statusText}`);
+            try { parsed = errBody ? JSON.parse(errBody) : null; } catch (_) { parsed = null; }
+
+            const errorMessage =
+                _extractDetailMessage(parsed && parsed.detail)
+                || (parsed && (parsed.error || parsed.message))
+                || errBody
+                || `Upload failed: ${response.status} ${response.statusText}`;
+
+            const err = new Error(errorMessage);
+            err.status = response.status;
+            err.code = (parsed && parsed.code) || (parsed && parsed.detail && parsed.detail.code) || null;
+            throw err;
         }
 
         return await response.json();
     }
 }
 
-const api = new APIClient(API_BASE_URL);
+function _isGitUploadError(message) {
+    if (!message) return false;
+    const m = String(message).toLowerCase();
+    return m.includes('git upload failed')
+        || m.includes('pathspec')
+        || m.includes('complete authentication in your browser')
+        || m.includes('not a git repository')
+        || m.includes('failed to push some refs');
+}
+
+function _maybeShowGitUploadPopup(errorMessage) {
+    if (_isGitUploadError(errorMessage)) {
+        window.alert(`Git upload issue:\n\n${errorMessage}`);
+    }
+}
+
+const api = new APIClient(API_BASE_URL, API_BASE_CANDIDATES.slice(1));
 
 // ============================================================
 // Authentication
@@ -539,6 +660,13 @@ function onPublishKindChange() {
     const catalogActions = document.getElementById('catalogPublishActions');
     const skillGroup = document.getElementById('skillFilesList')?.closest('.form-group');
     const toolGroup = document.getElementById('toolFilesList')?.closest('.form-group');
+    const catalogItemNameInput = document.getElementById('catalogItemName');
+    const agentRequiredFields = [
+        document.getElementById('agentName'),
+        document.getElementById('agentDescription'),
+        document.getElementById('agentCategory'),
+        document.getElementById('agentTerms'),
+    ];
 
     if (title) title.textContent = isAgent ? 'Publish an Agent' : `Upload ${_catalogKindLabel(kind)}`;
     if (nameGroup) nameGroup.style.display = isAgent ? 'none' : 'block';
@@ -555,6 +683,17 @@ function onPublishKindChange() {
     if (catalogActions) catalogActions.style.display = isAgent ? 'none' : 'flex';
     if (skillGroup) skillGroup.style.display = isAgent ? 'block' : 'none';
     if (toolGroup) toolGroup.style.display = isAgent ? 'block' : 'none';
+
+    // Prevent hidden required controls from blocking submit in catalog upload mode.
+    agentRequiredFields.forEach((el) => {
+        if (!el) return;
+        el.required = isAgent;
+    });
+
+    // Catalog uploads require item name except for hooks.
+    if (catalogItemNameInput) {
+        catalogItemNameInput.required = !isAgent && kind !== 'hooks';
+    }
 }
 
 function _catalogKindLabel(kind) {
@@ -1579,12 +1718,8 @@ function addSkillFileRow() {
 
 /** Add a new tool file row */
 function addToolFileRow() {
-    const list = document.getElementById('toolFilesList');
-    const row = document.createElement('div');
-    row.className = 'file-row';
-    row.innerHTML = `<input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml">
-        <button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button>`;
-    list.appendChild(row);
+    // Tool/script attachments are temporarily disabled — see Tool Files note in the publish form.
+    showNotification('Script attachments are temporarily disabled. Please contact the AI community for help.', 'info');
 }
 
 /** Remove a file row; keep at least one empty row */
@@ -1711,7 +1846,7 @@ function resetPublishForm() {
     document.getElementById('analyzeBtn').style.display = 'none';
     // Reset skill/tool lists to one empty row each
     document.getElementById('skillFilesList').innerHTML = `<div class="file-row"><input type="file" class="skill-file-input" accept=".md,.txt"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
-    document.getElementById('toolFilesList').innerHTML = `<div class="file-row"><input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml"><button type="button" class="btn-remove-file" onclick="removeFileRow(this)" title="Remove">×</button></div>`;
+    document.getElementById('toolFilesList').innerHTML = `<div class="file-row"><input type="file" class="tool-file-input" accept=".py,.bat,.sh,.ps1,.js,.ts,.rb,.go,.java,.cs,.cpp,.c,.yaml,.yml,.json,.toml" disabled></div>`;
     const statusEl = document.getElementById('analyzeStatus');
     if (statusEl) { statusEl.style.display = 'none'; statusEl.className = 'analyze-status'; }
     document.getElementById('publishFormFields').style.display = 'none';
@@ -1870,6 +2005,7 @@ async function publishAgent(event) {
         resetPublishForm();
         navigateTo('myAgentsPage');
     } catch (error) {
+        _maybeShowGitUploadPopup(error.message);
         showNotification('Failed to publish agent: ' + error.message, 'error');
     } finally {
         _publishInProgress = false;
@@ -1936,6 +2072,7 @@ async function publishCatalogItem(kind) {
             l.classList.toggle('active', l.getAttribute('data-page') === targetPage);
         });
     } catch (error) {
+        _maybeShowGitUploadPopup(error.message);
         showNotification('Upload failed: ' + error.message, 'error');
     }
 }

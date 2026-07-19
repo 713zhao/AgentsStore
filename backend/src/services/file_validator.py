@@ -109,9 +109,13 @@ class FileValidationService:
                 "INVALID_FILE_TYPE",
             )
 
-        # Read content
+        # Read content. Some upstream handlers may have already consumed the stream,
+        # so retry once from the beginning before treating it as empty.
         content = await file.read()
-        await file.seek(0)  # Reset file position
+        if len(content) == 0:
+            await file.seek(0)
+            content = await file.read()
+        await file.seek(0)  # Reset file position for downstream consumers
 
         # Check empty file
         if len(content) == 0:

@@ -226,6 +226,11 @@ class GitCatalogService:
         item_name: Optional[str] = None,
     ) -> dict:
         self._validate_kind(kind)
+        if kind == "scripts":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Script uploads are temporarily disabled while we roll out stronger content scanning. Please contact the AI community for help.",
+            )
         if not files:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one file is required")
 
@@ -254,6 +259,7 @@ class GitCatalogService:
         category: Optional[str] = None,
         contributors: Optional[List[str]] = None,
         maturity_status: Optional[str] = None,
+        is_maintainer: bool = False,
     ) -> dict:
         """Update item metadata and optionally commit content to the item's branch."""
         if name and name.strip():
@@ -285,6 +291,7 @@ class GitCatalogService:
                 author_name,
                 author_email,
                 item.branch or self.main_branch,
+                is_maintainer,
             )
 
         # Keep the linked agent row in sync for agent cards.
@@ -349,11 +356,16 @@ class GitCatalogService:
         author_name: str,
         author_email: Optional[str],
         branch_name: str,
+        is_maintainer: bool = False,
     ) -> None:
         self._ensure_main_checkout()
         if branch_name == self.main_branch:
+            if not is_maintainer:
+                raise RuntimeError("Only maintainers may commit directly to the main branch")
             self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
         else:
+            if not is_maintainer and not branch_name.startswith(f"{self.branch_prefix}/"):
+                raise RuntimeError("Non-maintainers may only publish to their own feature branch")
             self._checkout_upload_branch(branch_name)
         self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
         self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
@@ -632,12 +644,17 @@ class GitCatalogService:
         if definition.mode == "directories":
             folder_name = self._safe_path_part(item_name or Path(files[0].filename or "item").stem)
             target_dir = base_dir / folder_name
+        target_dir = target_dir.resolve()
+        if not str(target_dir).startswith(str(self.repo_path)):
+            raise RuntimeError("Refusing to write outside the catalog repository")
         target_dir.mkdir(parents=True, exist_ok=True)
 
         saved_paths = []
         for upload in files:
             filename = self._safe_filename(upload.filename or "upload.txt")
-            target = target_dir / filename
+            target = (target_dir / filename).resolve()
+            if not str(target).startswith(str(self.repo_path)):
+                raise RuntimeError("Refusing to write outside the catalog repository")
             upload.file.seek(0)
             with target.open("wb") as fh:
                 shutil.copyfileobj(upload.file, fh)
@@ -646,7 +663,9 @@ class GitCatalogService:
         self._run_git(["add", *saved_paths], cwd=self.repo_path)
         status_output = self._run_git(["status", "--porcelain", "--", *saved_paths], cwd=self.repo_path, capture=True)
         if status_output.strip():
-            self._run_git(["commit", "-m", f"Add {kind} catalog item"], cwd=self.repo_path)
+            raw_name = item_name or Path(files[0].filename or "item").stem
+            display_name = " ".join(raw_name.split())[:120]
+            self._run_git(["commit", "-m", f"Add {kind} catalog item: {display_name}"], cwd=self.repo_path)
             self._run_git(["push", "-u", "origin", branch_name], cwd=self.repo_path)
 
         return saved_paths
