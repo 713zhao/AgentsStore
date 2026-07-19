@@ -11,3 +11,6 @@ data/
 *.log
 *_err.log
 frontend/serve.py
+
+# Locally disabled agent definitions (not part of the tracked catalog)
+.github/agents/.disabled/
