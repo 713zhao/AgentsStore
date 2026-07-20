@@ -2004,6 +2004,9 @@ async function publishAgent(event) {
         document.getElementById('publishForm').reset();
         resetPublishForm();
         navigateTo('myAgentsPage');
+        document.querySelectorAll('.sidebar-link[data-page]').forEach(l => {
+            l.classList.toggle('active', l.getAttribute('data-page') === 'myAgentsPage');
+        });
     } catch (error) {
         _maybeShowGitUploadPopup(error.message);
         showNotification('Failed to publish agent: ' + error.message, 'error');

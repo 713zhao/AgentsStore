@@ -407,7 +407,10 @@ class GitCatalogService:
             self._run_git(["clone", self.repo_url, str(self.repo_path)], cwd=self.repo_path.parent)
 
         try:
-            self._run_git(["fetch", "origin"], cwd=self.repo_path)
+            # --prune removes stale remote-tracking refs (e.g. origin/personal/x)
+            # for branches that were deleted on the remote, so branch-existence
+            # checks below don't act on out-of-date information.
+            self._run_git(["fetch", "origin", "--prune"], cwd=self.repo_path)
             self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
             self._run_git(["pull", "--ff-only", "origin", self.main_branch], cwd=self.repo_path)
         except RuntimeError:
@@ -671,13 +674,19 @@ class GitCatalogService:
         return saved_paths
 
     def _checkout_upload_branch(self, branch_name: str) -> None:
-        if self._git_ref_exists(branch_name):
-            self._run_git(["checkout", branch_name], cwd=self.repo_path)
-            return
+        # Origin is the source of truth. If the branch still exists there,
+        # always reset the local branch to match it (discarding any stale
+        # local-only commits from a prior run against an old/deleted branch).
         remote_branch = f"origin/{branch_name}"
         if self._git_ref_exists(remote_branch):
             self._run_git(["checkout", "-B", branch_name, remote_branch], cwd=self.repo_path)
             return
+        # The branch no longer exists on origin (never existed, or was deleted
+        # e.g. via SourceTree). Drop any stale local branch ref left over from
+        # before the deletion so old committed files don't resurface, then
+        # start a fresh branch from the current main.
+        if self._git_ref_exists(branch_name):
+            self._run_git(["branch", "-D", branch_name], cwd=self.repo_path)
         self._run_git(["checkout", "-B", branch_name, f"origin/{self.main_branch}"], cwd=self.repo_path)
 
     def _checkout_catalog_branch(self, branch_name: Optional[str]) -> None:
@@ -695,21 +704,27 @@ class GitCatalogService:
             cwd=self.repo_path,
             capture=True,
         )
-        branches: List[str] = []
-        seen: set[str] = set()
+        local_heads: set[str] = set()
+        remote_branches: set[str] = set()
         for raw_line in output.splitlines():
             candidate = raw_line.strip()
             if not candidate:
                 continue
             if candidate.startswith("origin/"):
                 candidate = candidate.split("/", 1)[1]
-            if not candidate.startswith(f"{self.branch_prefix}/"):
-                continue
-            if candidate in seen:
-                continue
-            seen.add(candidate)
-            branches.append(candidate)
-        return branches
+                if candidate.startswith(f"{self.branch_prefix}/"):
+                    remote_branches.add(candidate)
+            elif candidate.startswith(f"{self.branch_prefix}/"):
+                local_heads.add(candidate)
+
+        # Origin is the source of truth. A local branch head whose remote
+        # counterpart is gone (e.g. deleted via SourceTree) is stale - drop it
+        # so periodic sync doesn't keep resurrecting it from main, and don't
+        # report it for syncing.
+        for stale in local_heads - remote_branches:
+            self._run_git(["branch", "-D", stale], cwd=self.repo_path)
+
+        return sorted(remote_branches)
 
     def _catalog_entry_git_paths(self, kind: str, saved_paths: List[str]) -> set[str]:
         definition = CATALOG_DEFINITIONS[kind]
@@ -725,6 +740,18 @@ class GitCatalogService:
         if normalized_branch == self.main_branch:
             return clean_repo_path
         return f"{normalized_branch}::{clean_repo_path}"
+
+    def storage_git_path(self, branch_name: Optional[str], repo_git_path: str) -> str:
+        """Public wrapper for `_storage_git_path`.
+
+        Callers that persist ``Agent.source_git_path``/``CatalogItem.git_path``
+        outside this service (e.g. the agents create/update routes) MUST use
+        this to compute the same "branch::path" key that `_upsert_agent_from_git`
+        and `_upsert_catalog_item` use, otherwise the git-sync pass that runs
+        immediately after an upload will fail to find the just-created row and
+        will insert a duplicate instead of updating it.
+        """
+        return self._storage_git_path(branch_name, repo_git_path)
 
     def _split_storage_git_path(self, stored_git_path: str) -> tuple[str, str]:
         raw_value = str(stored_git_path or "").strip()

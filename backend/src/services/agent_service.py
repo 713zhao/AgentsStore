@@ -154,6 +154,55 @@ class AgentService:
             "limit": limit,
         }
 
+    async def list_my_agents(
+        self,
+        author_id: "uuid.UUID",
+        page: int = 1,
+        limit: int = 20,
+    ) -> dict:
+        """
+        Return this author's own agents, de-duplicated by name so a personal-branch
+        copy is hidden once the same agent already exists on the main branch.
+        """
+        limit = min(limit, 100)
+        offset = (page - 1) * limit
+
+        result = await self.db.execute(
+            select(Agent)
+            .where(Agent.author_id == author_id, Agent.is_active == True)  # noqa: E712
+            .options(selectinload(Agent.author))
+        )
+        raw_agents = list(result.scalars().all())
+
+        by_name: dict[str, Agent] = {}
+        for agent in raw_agents:
+            key = (agent.name or "").strip().lower()
+            if not key:
+                continue
+            existing = by_name.get(key)
+            if existing is None:
+                by_name[key] = agent
+                continue
+            existing_main = _is_main_branch(getattr(existing, "source_branch", None))
+            current_main = _is_main_branch(getattr(agent, "source_branch", None))
+            if current_main and not existing_main:
+                by_name[key] = agent
+
+        deduped_agents = [a for a in raw_agents if (a.name or "").strip().lower() in by_name and by_name[(a.name or "").strip().lower()] is a]
+        deduped_agents.sort(key=lambda a: a.created_at, reverse=True)
+
+        total = len(deduped_agents)
+        agents = deduped_agents[offset:offset + limit]
+        for a in agents:
+            _apply_agent_maturity(a)
+
+        return {
+            "agents": agents,
+            "total": total,
+            "page": page,
+            "limit": limit,
+        }
+
     async def get_agent_by_id(self, agent_id: uuid.UUID) -> Optional[Agent]:
         """Fetch a single agent with its versions and author loaded."""
         result = await self.db.execute(

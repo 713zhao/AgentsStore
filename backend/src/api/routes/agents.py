@@ -199,21 +199,9 @@ async def list_my_agents(
         paginated = agents[offset:offset + limit]
         return AgentListResponse(agents=paginated, total=total, page=page, limit=limit)
 
-    count_result = await db.execute(
-        select(Agent).where(Agent.author_id == user_id, Agent.is_active == True)  # noqa: E712
-    )
-    all_agents = count_result.scalars().all()
-    total = len(all_agents)
-
-    result = await db.execute(
-        select(Agent)
-        .where(Agent.author_id == user_id, Agent.is_active == True)  # noqa: E712
-        .options(selectinload(Agent.author))
-        .offset(offset)
-        .limit(limit)
-    )
-    agents = result.scalars().all()
-    return AgentListResponse(agents=list(agents), total=total, page=page, limit=limit)
+    svc = AgentService(db)
+    result = await svc.list_my_agents(author_id=user_id, page=page, limit=limit)
+    return result
 
 
 @router.get("/collection/my-agents", response_model=AgentListResponse)
@@ -844,8 +832,22 @@ async def create_agent(
     svc = AgentService(db)
     current_version = explicit_version or "v01.01.01"
 
+    storage_git_agent_path = (
+        git_svc.storage_git_path(git_agent_branch, git_agent_path) if git_agent_path else None
+    )
+
     existing_same_user = None
-    if has_same_user_duplicate:
+    if storage_git_agent_path:
+        # The git-catalog sync pass (triggered by the upload_files() call above)
+        # may have already created/updated an Agent row for this exact git path
+        # earlier in this same request. Reuse it instead of creating a duplicate
+        # "phantom" agent card for the same publish.
+        sync_result = await db.execute(
+            select(Agent).where(Agent.source_git_path == storage_git_agent_path)
+        )
+        existing_same_user = sync_result.scalar_one_or_none()
+
+    if existing_same_user is None and has_same_user_duplicate:
         existing_result = await db.execute(
             select(Agent)
             .where(
@@ -868,7 +870,7 @@ async def create_agent(
             repository_url=repository_url,
             contributors=clean_contributors or None,
             attached_files=git_attached_files or None,
-            source_git_path=git_agent_path,
+            source_git_path=storage_git_agent_path,
             source_branch=git_agent_branch,
             agent_file_path=git_agent_path or processed.get("agent_file_path"),
             skills_file_path=(
@@ -916,7 +918,7 @@ async def create_agent(
 
     if git_agent_path:
         agent.source_kind = "agents"
-        agent.source_git_path = git_agent_path
+        agent.source_git_path = storage_git_agent_path
         agent.source_branch = git_agent_branch
         await db.commit()
 

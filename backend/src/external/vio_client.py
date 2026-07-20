@@ -28,7 +28,10 @@ with open(config_path, 'r') as f:
 
 # Get VIO configuration
 vio_config = config.get('vio', {})
-API_TOKEN = vio_config.get('api_token')
+# The real token is provisioned via the VIO_API_TOKEN system/user environment
+# variable, not config.yaml (config.yaml only serves as an optional override
+# for local/dev use). VIO is the only allowed AI endpoint.
+API_TOKEN = vio_config.get('api_token') or os.environ.get('VIO_API_TOKEN')
 BASE_URL = vio_config.get('base_url', 'https://vio.automotive-wan.com:446')
 HEADERS = vio_config.get('headers', {})
 EMBEDDING_MODEL = vio_config.get('embedding_model', 'amazon.titan-embed-text-v2:0')
