@@ -29,13 +29,13 @@ C:\Users\<you>\AppData\Local\Programs\Python\Python313\python.exe -m pip install
 
 ```powershell
 cd backend
-C:\Users\<you>\AppData\Local\Programs\Python\Python313\python.exe -m uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+C:\Users\<you>\AppData\Local\Programs\Python\Python313\python.exe -m uvicorn src.main:app --reload --host 0.0.0.0 --port 8001
 ```
 
 The API will be available at:
-- **API base:** http://localhost:8000/api
-- **Interactive docs:** http://localhost:8000/docs
-- **ReDoc:** http://localhost:8000/redoc
+- **API base:** http://localhost:8001/api
+- **Interactive docs:** http://localhost:8001/docs
+- **ReDoc:** http://localhost:8001/redoc
 
 ---
 

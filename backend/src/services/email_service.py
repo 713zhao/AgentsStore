@@ -9,7 +9,7 @@ from ..logging_config import logger
 
 SENDGRID_API_KEY = os.environ.get("SENDGRID_API_KEY", "")
 FROM_EMAIL = os.environ.get("FROM_EMAIL", "noreply@agentmanager.dev")
-APP_BASE_URL = os.environ.get("APP_BASE_URL", "http://localhost:8000")
+APP_BASE_URL = os.environ.get("APP_BASE_URL", "http://localhost:3000")
 
 
 class EmailService:

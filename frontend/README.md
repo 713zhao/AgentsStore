@@ -17,7 +17,7 @@ python -m http.server 3000
 
 Open **http://localhost:3000** in your browser.
 
-> The frontend expects the backend API at `http://localhost:8000/api`. Start the backend first.
+> The frontend expects the backend API at `http://localhost:8001/api`. When accessed from another PC, it will use `http://<server-ip>:8001/api`.
 
 ---
 
@@ -60,16 +60,18 @@ frontend/
 
 ## API Configuration
 
-The backend URL is set at the top of `js/app.js`:
+The backend URL is resolved at the top of `js/app.js`:
 
 ```javascript
-// Automatically uses http://localhost:8000/api when running locally
-const API_BASE_URL = window.location.hostname === 'localhost'
-    ? `http://localhost:8000/api`
-    : `/api`;
+// Prefer the current host on port 8001, then fall back to localhost.
+const API_BASE_CANDIDATES = [
+    `http://${window.location.hostname}:8001/api`,
+    'http://localhost:8001/api',
+    'http://127.0.0.1:8001/api'
+];
 ```
 
-In production (when frontend and backend share the same domain), it falls back to the relative `/api` path.
+This avoids a common remote-access failure where a browser on another PC tries to call its own `localhost:8001` instead of the server host.
 
 ---
 

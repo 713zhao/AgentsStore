@@ -17,7 +17,7 @@ from ..models import Agent, InstallationHistory
 # These are module-level helpers so unit tests can import them without a DB.
 # =============================================================================
 
-_BASE_URL = "http://localhost:8000"  # Overridden by config in production
+_BASE_URL = "http://localhost:8001"  # Overridden by config in production
 
 
 def build_global_ps1_script(

@@ -12,13 +12,9 @@ function _normalizeApiBase(url) {
 function _buildApiBaseCandidates() {
     const protocol = window.location.protocol || "http:";
     const host = window.location.hostname || "localhost";
-    const preferred = _normalizeApiBase("http://localhost:8001/api");
+    const preferred = _normalizeApiBase(`${protocol}//${host}:8001/api`);
     const explicitRaw = _normalizeApiBase(window.__API_BASE_URL__);
-    const explicit = (
-        explicitRaw
-        && explicitRaw.includes(":8001")
-        && (explicitRaw.includes("localhost") || explicitRaw.includes("127.0.0.1"))
-    ) ? explicitRaw : null;
+    const explicit = explicitRaw && explicitRaw.includes(":8001") ? explicitRaw : null;
 
     // Drop potentially stale persisted API overrides from previous sessions.
     try { localStorage.removeItem("api_base_url"); } catch (_) {}
@@ -26,9 +22,8 @@ function _buildApiBaseCandidates() {
     const candidates = [
         explicit,
         preferred,
-        _normalizeApiBase("http://127.0.0.1:8001/api"),
-        _normalizeApiBase(`${protocol}//${host}:8001/api`),
         _normalizeApiBase("http://localhost:8001/api"),
+        _normalizeApiBase("http://127.0.0.1:8001/api"),
     ].filter(Boolean);
 
     return [...new Set(candidates)];
@@ -806,10 +801,7 @@ async function loadAgents() {
         const headers = { 'Content-Type': 'application/json' };
         if (token) headers['Authorization'] = `Bearer ${token}`;
 
-        const response = await fetch(`${API_BASE_URL}/agents?${params.toString()}`, { headers });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-        const data = await response.json();
+        const data = await api.get(`/agents?${params.toString()}`, { headers });
         const agents = data.agents || [];
         const total = data.total || 0;
 
