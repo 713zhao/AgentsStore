@@ -12,6 +12,15 @@ echo.
 echo === AgentsStore Development Servers ===
 echo.
 
+echo Updating AgentsStore repository (git pull)...
+pushd "!BASE_DIR!"
+git pull
+if errorlevel 1 (
+	echo WARNING: git pull failed. Continuing with existing code.
+)
+popd
+echo.
+
 set "PYTHON_CMD=%BASE_DIR%\.venv\Scripts\python.exe"
 
 if exist "!PYTHON_CMD!" (
