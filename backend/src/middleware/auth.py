@@ -23,6 +23,7 @@ PUBLIC_ROUTES = {
     "/api/auth/forgot-password",
     "/api/auth/reset-password",
     "/api/extension-version",
+    "/api/extension-downloads",
 }
 
 # Routes that start with these prefixes don't require auth

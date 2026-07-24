@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AAP Extension Download Stats — UX Agents Store</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .stats-page-container {
+            max-width: 640px;
+            margin: 3rem auto;
+            padding: 0 1.5rem;
+        }
+        .stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+            font-size: 0.95rem;
+        }
+        .stats-table th, .stats-table td {
+            text-align: left;
+            padding: 0.55rem 0.8rem;
+            border-bottom: 1px solid var(--border, #e2e8f0);
+        }
+        .stats-table th { font-weight: 600; }
+        .stats-table a { color: var(--primary, #4a90d9); text-decoration: underline; }
+        .stats-total {
+            margin-top: 1rem;
+            font-weight: 700;
+            font-size: 1.05rem;
+        }
+    </style>
+</head>
+<body>
+<div class="stats-page-container">
+    <h1 style="margin-bottom:0.2rem">📊 AAP Extension Download Stats</h1>
+    <p style="color:var(--text-muted);margin-top:0">Download counts per version of the AAP (Aumo Assist Panel) VS Code extension.</p>
+
+    <div id="statsBody">Loading…</div>
+    <div id="statsTotal" class="stats-total"></div>
+</div>
+
+<script>
+const API_BASE = `http://${window.location.hostname}:8001/api`;
+
+async function loadStats() {
+    const body = document.getElementById('statsBody');
+    const total = document.getElementById('statsTotal');
+    try {
+        const res = await fetch(`${API_BASE}/extension-downloads`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const entries = Object.entries(data.versions || {})
+            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
+
+        if (!entries.length) {
+            body.textContent = 'No downloads recorded yet.';
+        } else {
+            const rows = entries.map(([version, stats]) => `
+                <tr>
+                    <td><a href="/downloads/aap-${version}.vsix" download="aap-${version}.vsix">v${version}</a></td>
+                    <td>${stats.count} download${stats.count === 1 ? '' : 's'}</td>
+                    <td>${stats.last_downloaded ? new Date(stats.last_downloaded).toLocaleString() : '—'}</td>
+                </tr>`).join('');
+            body.innerHTML = `
+                <table class="stats-table">
+                    <thead><tr><th>Version</th><th>Downloads</th><th>Last downloaded</th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>`;
+        }
+        total.textContent = `Total downloads: ${data.total || 0}`;
+    } catch (e) {
+        console.warn('Could not load download stats:', e);
+        body.textContent = '⚠️ Could not load download stats.';
+        total.textContent = '';
+    }
+}
+loadStats();
+</script>
+</body>
+</html>
