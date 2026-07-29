@@ -530,23 +530,30 @@ body {
 }
 
 .catalog-toolbar {
-    padding: 1rem 2rem 0.75rem;
+    padding: 1.25rem 2rem 1rem;
     display: flex;
-    gap: 0.75rem;
+    justify-content: center;
     align-items: center;
     flex-wrap: wrap;
     max-width: 100%;
 }
 
 .catalog-toolbar input {
-    flex: 1;
-    min-width: 200px;
-    padding: 0.5rem 0.75rem;
+    width: 100%;
+    max-width: 460px;
+    flex: 0 1 460px;
+    min-width: 0;
+    padding: 0.65rem 1rem 0.65rem 2.6rem;
     border: 1.5px solid var(--border);
-    border-radius: var(--radius);
-    background: var(--surface);
+    border-radius: 999px;
+    background-color: var(--surface);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.35-4.35'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 0.9rem center;
     color: var(--text);
     font-size: 0.875rem;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+    transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .catalog-toolbar input::placeholder {
@@ -556,7 +563,7 @@ body {
 .catalog-toolbar input:focus {
     outline: none;
     border-color: var(--accent);
-    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.1);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
 }
 
 .page.catalog-page .agents-grid {

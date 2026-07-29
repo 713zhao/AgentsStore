@@ -39,6 +39,10 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7v6a3 3 0 0 0 6 0V5a3 3 0 0 0-6 0v1"/><path d="M7 17a5 5 0 0 0 10 0"/></svg>
             <span>Hooks</span>
         </a>
+        <a href="#" class="sidebar-link" data-page="schedulersPage">
+            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            <span>Schedulers</span>
+        </a>
         <a href="#" class="sidebar-link" data-page="myAgentsPage">
             <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M9 21V9"/></svg>
             <span>My Agents</span>
@@ -165,6 +169,13 @@
             <div id="hooksCatalogList" class="agents-grid"></div>
         </section>
 
+        <section id="schedulersPage" class="page catalog-page" data-kind="schedulers" data-title="Schedulers">
+            <div class="page-header"><h1>Schedulers</h1><button class="btn btn-primary" onclick="openPublishForKind('schedulers')">+ Add Scheduler</button></div>
+            <p style="color:var(--text-muted);font-size:0.85rem;margin:-0.5rem 0 0.75rem">Scheduler tasks exported from the AAP extension (<code>aap.scheduler.export</code>). Install downloads the JSON file — reload it in VS Code via AAP's "Import Tasks" (<code>aap.scheduler.import</code>).</p>
+            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="schedulers" placeholder="Search schedulers"></div>
+            <div id="schedulersCatalogList" class="agents-grid"></div>
+        </section>
+
         <!-- My Agents Page -->
         <section id="myAgentsPage" class="page">
             <div class="page-header">
@@ -192,12 +203,18 @@
                             <option value="scripts" disabled>Script (temporarily disabled — contact AI community)</option>
                             <option value="mcp-servers">MCP-server</option>
                             <option value="hooks">Hook</option>
+                            <option value="schedulers">Scheduler</option>
                         </select>
                     </div>
 
                     <div class="form-group" id="catalogItemNameGroup" style="display:none">
                         <label for="catalogItemName">Item Name *</label>
                         <input type="text" id="catalogItemName" name="catalogItemName" placeholder="Folder or item name in git">
+                    </div>
+
+                    <div class="form-group" id="catalogItemDescriptionGroup" style="display:none">
+                        <label for="catalogItemDescription">Description</label>
+                        <textarea id="catalogItemDescription" name="catalogItemDescription" rows="3" placeholder="What does this item do? Shown on its catalog card."></textarea>
                     </div>
 
                     <!-- Step 1: Upload files -->

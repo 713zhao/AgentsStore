@@ -431,7 +431,7 @@ function navigateTo(page) {
             const _curUsername = _getCurrentUsername();
             setContributors(_curUsername ? [_curUsername] : ['']);
             onPublishKindChange();
-        } else if (["skillsPage", "scriptsPage", "mcpServersPage", "hooksPage"].includes(page)) {
+        } else if (["skillsPage", "scriptsPage", "mcpServersPage", "hooksPage", "schedulersPage"].includes(page)) {
             const section = document.getElementById(page);
             if (section) loadCatalogItems(section.dataset.kind);
         }
@@ -449,6 +449,7 @@ const CATALOG_PAGE_BY_KIND = {
     'scripts': 'scriptsPage',
     'mcp-servers': 'mcpServersPage',
     'hooks': 'hooksPage',
+    'schedulers': 'schedulersPage',
 };
 
 // Page the detail view should return to when the Back button is pressed.
@@ -459,6 +460,7 @@ const CATALOG_LIST_BY_KIND = {
     'scripts': 'scriptsCatalogList',
     'mcp-servers': 'mcpServersCatalogList',
     'hooks': 'hooksCatalogList',
+    'schedulers': 'schedulersCatalogList',
 };
 
 async function loadCatalogItems(kind) {
@@ -647,6 +649,7 @@ function onPublishKindChange() {
     const isAgent = kind === 'agents';
     const title = document.querySelector('#publishPage .page-header h1');
     const nameGroup = document.getElementById('catalogItemNameGroup');
+    const descriptionGroup = document.getElementById('catalogItemDescriptionGroup');
     const primaryLabel = document.getElementById('primaryFileLabel');
     const primaryHelp = document.getElementById('primaryFileHelp');
     const fileInput = document.getElementById('agentFile');
@@ -665,6 +668,7 @@ function onPublishKindChange() {
 
     if (title) title.textContent = isAgent ? 'Publish an Agent' : `Upload ${_catalogKindLabel(kind)}`;
     if (nameGroup) nameGroup.style.display = isAgent ? 'none' : 'block';
+    if (descriptionGroup) descriptionGroup.style.display = isAgent ? 'none' : 'block';
     if (primaryLabel) primaryLabel.innerHTML = isAgent ? 'Agent File <span style="color:#c0392b">*</span>' : 'Files <span style="color:#c0392b">*</span>';
     if (primaryHelp) primaryHelp.innerHTML = isAgent
         ? 'Your main VS Code agent file: <code>.agent.md</code>, <code>.instructions.md</code>, <code>.prompt.md</code>'
@@ -685,9 +689,10 @@ function onPublishKindChange() {
         el.required = isAgent;
     });
 
-    // Catalog uploads require item name except for hooks.
+    // Catalog uploads require item name except for hooks and schedulers
+    // (both are single-file uploads named after the file itself).
     if (catalogItemNameInput) {
-        catalogItemNameInput.required = !isAgent && kind !== 'hooks';
+        catalogItemNameInput.required = !isAgent && kind !== 'hooks' && kind !== 'schedulers';
     }
 }
 
@@ -697,6 +702,7 @@ function _catalogKindLabel(kind) {
         'scripts': 'Script',
         'mcp-servers': 'MCP-server',
         'hooks': 'Hook',
+        'schedulers': 'Scheduler',
     })[kind] || 'Item';
 }
 
@@ -1027,6 +1033,9 @@ async function showCatalogDetail(itemId) {
         const editBtn = canEdit
             ? `<button class="btn btn-sm btn-secondary" onclick='openCatalogEdit(${idArg})'>✏️ Edit</button>`
             : '';
+        const deleteBtn = canEdit
+            ? `<button class="btn btn-sm btn-danger" onclick='deleteCatalogItem(${idArg}, ${nameArg})'>🗑 Delete</button>`
+            : '';
         const aiBtn = isAdminUser()
             ? `<button id="detailAiGenBtn" class="btn btn-sm btn-secondary" onclick='aiGenerateFromDetail(${idArg})' title="Analyze files and regenerate the description">🤖 AI Gen</button>`
             : '';
@@ -1048,6 +1057,7 @@ async function showCatalogDetail(itemId) {
         onclick="toggleCatalogLikeOnCard('${_e(item.id)}', this)">♡ ${likes}</button>
       <button class="btn btn-sm btn-secondary" onclick='openCatalogCommentsModal(${idArg}, ${nameArg})'>💬 Comments</button>
             ${editBtn}
+            ${deleteBtn}
             ${aiBtn}
     </div>
   </div>
@@ -1092,6 +1102,34 @@ function isAdminUser() {
 }
 
 let _editingCatalogItem = null;
+
+/**
+ * Deletes a catalog item after confirmation: removes its file from git
+ * (server-side commit + push on the item's own branch) and deactivates it,
+ * so it disappears from its catalog page. Same owner/maintainer permission
+ * as Edit — the button is only rendered when `canEditCatalogItem` is true.
+ */
+async function deleteCatalogItem(itemId, itemName) {
+    if (!confirm(`Delete "${itemName || 'this item'}"? This removes it from git and cannot be undone.`)) {
+        return;
+    }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const res = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            try { detail = (await res.json()).detail || detail; } catch (_) { /* ignore */ }
+            throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+        }
+        showNotification(`Deleted "${itemName || 'item'}".`, 'success');
+        navigateTo(_detailBackTarget || 'discoverPage');
+    } catch (err) {
+        showNotification('Delete failed: ' + err.message, 'error');
+    }
+}
 
 /** Open the admin edit modal for a catalog item, prefilled from its detail. */
 async function openCatalogEdit(itemId) {
@@ -2020,13 +2058,15 @@ async function publishCatalogItem(kind) {
     }
 
     const itemName = (document.getElementById('catalogItemName')?.value || '').trim();
-    if (kind !== 'hooks' && !itemName) {
+    if (kind !== 'hooks' && kind !== 'schedulers' && !itemName) {
         showNotification('Item name is required.', 'error');
         return;
     }
 
     const formData = new FormData();
     if (itemName) formData.append('item_name', itemName);
+    const itemDescription = (document.getElementById('catalogItemDescription')?.value || '').trim();
+    if (itemDescription) formData.append('description', itemDescription);
     files.forEach(file => formData.append('files', file));
 
     // Duplicate check for non-agent catalog kinds with explicit user confirmation.

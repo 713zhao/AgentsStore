@@ -412,7 +412,7 @@ class LLMService:
             '"description" (one-paragraph summary, max 500 chars), '
             '"tags" (list of relevant tags), '
             '"maturity_status" (one of: new, beta, ready, stable), '
-            '"kind" (one of: agents, skills, scripts, mcp-servers, hooks). '
+            '"kind" (one of: agents, skills, scripts, mcp-servers, hooks, schedulers). '
             "Return ONLY the JSON object."
         )
         

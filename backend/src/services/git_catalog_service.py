@@ -1,5 +1,6 @@
 """Git-backed catalog sync and upload service."""
 import asyncio
+import base64
 import json
 import os
 import re
@@ -20,7 +21,7 @@ from ..models import Agent, AgentVersion, CatalogItem, User
 from .llm_service import LLMService, fallback_catalog_analysis
 
 
-CATALOG_KINDS = {"agents", "skills", "scripts", "mcp-servers", "hooks"}
+CATALOG_KINDS = {"agents", "skills", "scripts", "mcp-servers", "hooks", "schedulers"}
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ CATALOG_DEFINITIONS = {
     "scripts": CatalogDefinition("scripts", "scripts", "directories"),
     "mcp-servers": CatalogDefinition("mcp-servers", "mcp-servers", "directories"),
     "hooks": CatalogDefinition("hooks", "hooks", "files"),
+    "schedulers": CatalogDefinition("schedulers", "schedulers", "files"),
 }
 
 READY_MATURITY_PATTERNS = (
@@ -54,6 +56,25 @@ class GitCatalogService:
         self.main_branch = settings.git_catalog_main_branch
         self.catalog_root = settings.git_catalog_root.strip("/")
         self.branch_prefix = settings.git_catalog_branch_prefix.strip("/")
+        self._auth_header_args = self._build_auth_header_args()
+
+    def _build_auth_header_args(self) -> List[str]:
+        """
+        `-c http.extraHeader=...` args for network git commands (clone/fetch/
+        pull/push), so a configured PAT (`GIT_CATALOG_USERNAME`/
+        `GIT_CATALOG_TOKEN`) authenticates against the GHE remote instead of
+        git falling back to an interactive credential prompt (which fails
+        immediately since `GIT_TERMINAL_PROMPT=0`). Deliberately passed
+        per-invocation via `-c` rather than `git config` or embedded in the
+        remote URL, so the token is never written to `.git/config` or shown
+        by `git remote -v`.
+        """
+        token = settings.git_catalog_token.strip()
+        if not token:
+            return []
+        username = settings.git_catalog_username.strip() or "x-access-token"
+        basic = base64.b64encode(f"{username}:{token}".encode("utf-8")).decode("ascii")
+        return ["-c", f"http.extraHeader=Authorization: Basic {basic}"]
 
     async def sync_from_main(self) -> int:
         """Pull main and mirror catalog entries into the local database."""
@@ -224,6 +245,7 @@ class GitCatalogService:
         email: Optional[str],
         files: List[UploadFile],
         item_name: Optional[str] = None,
+        description: Optional[str] = None,
     ) -> dict:
         self._validate_kind(kind)
         if kind == "scripts":
@@ -246,7 +268,28 @@ class GitCatalogService:
             email,
         )
         await self._sync_uploaded_branch_items(kind, branch_name, saved_paths)
+        if description and description.strip():
+            await self._apply_uploaded_description(kind, branch_name, saved_paths, description.strip())
         return {"branch": branch_name, "paths": saved_paths}
+
+    async def _apply_uploaded_description(
+        self, kind: str, branch_name: str, saved_paths: List[str], description: str
+    ) -> None:
+        """Overrides the auto-derived description with the one the user typed in
+        the publish form, for every catalog item just created/updated by this
+        upload. Needed because uploads sync with `allow_analysis=False`, so
+        without this the description would otherwise fall back to the file's
+        first line (unreadable for e.g. a JSON scheduler export)."""
+        entry_git_paths = self._catalog_entry_git_paths(kind, saved_paths)
+        for repo_git_path in entry_git_paths:
+            storage_git_path = self._storage_git_path(branch_name, repo_git_path)
+            result = await self.db.execute(
+                select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.git_path == storage_git_path)
+            )
+            item = result.scalar_one_or_none()
+            if item:
+                item.description = description
+        await self.db.commit()
 
     async def edit_item_on_main(
         self,
@@ -385,7 +428,69 @@ class GitCatalogService:
         status_output = self._run_git(["status", "--porcelain", "--", rel], cwd=self.repo_path, capture=True)
         if status_output.strip():
             self._run_git(["commit", "-m", f"Update {kind} catalog item: {rel}"], cwd=self.repo_path)
-            self._run_git(["push", "origin", branch_name], cwd=self.repo_path)
+            self._run_git(["push", "origin", branch_name], cwd=self.repo_path, network=True)
+
+    async def delete_item(
+        self,
+        item: CatalogItem,
+        author_name: str,
+        author_email: Optional[str],
+        is_maintainer: bool = False,
+    ) -> None:
+        """
+        Removes a catalog item's file/folder from git (commit + push on the
+        item's own branch) and soft-deletes the DB row. Removing the git
+        entry — not just flipping `is_active` — matters because periodic
+        personal-branch resync (`sync_all_personal_branches`) re-upserts
+        every file it still finds on that branch and always sets
+        `is_active = True`; without deleting the file, a soft-delete alone
+        would get silently resurrected on the next sync pass.
+        """
+        branch_name = item.branch or self.main_branch
+        repo_git_path = self._repo_git_path(item.git_path)
+        await asyncio.to_thread(
+            self._delete_item_from_branch, item.kind, repo_git_path, branch_name, author_name, author_email, is_maintainer
+        )
+        item.is_active = False
+        if item.kind == "agents":
+            result = await self.db.execute(select(Agent).where(Agent.source_git_path == item.git_path))
+            agent = result.scalar_one_or_none()
+            if agent:
+                agent.is_active = False
+        await self.db.commit()
+
+    def _delete_item_from_branch(
+        self,
+        kind: str,
+        repo_git_path: str,
+        branch_name: str,
+        author_name: str,
+        author_email: Optional[str],
+        is_maintainer: bool,
+    ) -> None:
+        self._ensure_main_checkout()
+        if branch_name == self.main_branch:
+            if not is_maintainer:
+                raise RuntimeError("Only maintainers may delete items from the main branch")
+            self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
+        else:
+            if not is_maintainer and not branch_name.startswith(f"{self.branch_prefix}/"):
+                raise RuntimeError("Non-maintainers may only delete items from their own feature branch")
+            self._checkout_upload_branch(branch_name)
+        self._run_git(["config", "user.name", author_name], cwd=self.repo_path)
+        self._run_git(["config", "user.email", author_email or f"{author_name}@agents.local"], cwd=self.repo_path)
+
+        target = (self.repo_path / repo_git_path).resolve()
+        if not str(target).startswith(str(self.repo_path)):
+            raise RuntimeError("Refusing to delete outside the catalog repository")
+        if not target.exists():
+            return
+
+        self._run_git(["rm", "-r", "-q", "--", repo_git_path], cwd=self.repo_path)
+        status_output = self._run_git(["status", "--porcelain", "--", repo_git_path], cwd=self.repo_path, capture=True)
+        if status_output.strip():
+            self._run_git(["commit", "-m", f"Remove {kind} catalog item: {repo_git_path}"], cwd=self.repo_path)
+            self._run_git(["push", "origin", branch_name], cwd=self.repo_path, network=True)
 
     def resolve_catalog_path(self, git_path: str) -> Path:
         """Return the local filesystem path for a catalog git path."""
@@ -404,15 +509,15 @@ class GitCatalogService:
         if not already_cloned:
             if self.repo_path.exists() and any(self.repo_path.iterdir()):
                 raise RuntimeError(f"Git catalog path is not an empty git repository: {self.repo_path}")
-            self._run_git(["clone", self.repo_url, str(self.repo_path)], cwd=self.repo_path.parent)
+            self._run_git(["clone", self.repo_url, str(self.repo_path)], cwd=self.repo_path.parent, network=True)
 
         try:
             # --prune removes stale remote-tracking refs (e.g. origin/personal/x)
             # for branches that were deleted on the remote, so branch-existence
             # checks below don't act on out-of-date information.
-            self._run_git(["fetch", "origin", "--prune"], cwd=self.repo_path)
+            self._run_git(["fetch", "origin", "--prune"], cwd=self.repo_path, network=True)
             self._run_git(["checkout", self.main_branch], cwd=self.repo_path)
-            self._run_git(["pull", "--ff-only", "origin", self.main_branch], cwd=self.repo_path)
+            self._run_git(["pull", "--ff-only", "origin", self.main_branch], cwd=self.repo_path, network=True)
         except RuntimeError:
             # Network/remote unavailable — fall back to the existing local checkout if present.
             if not already_cloned:
@@ -669,7 +774,7 @@ class GitCatalogService:
             raw_name = item_name or Path(files[0].filename or "item").stem
             display_name = " ".join(raw_name.split())[:120]
             self._run_git(["commit", "-m", f"Add {kind} catalog item: {display_name}"], cwd=self.repo_path)
-            self._run_git(["push", "-u", "origin", branch_name], cwd=self.repo_path)
+            self._run_git(["push", "-u", "origin", branch_name], cwd=self.repo_path, network=True)
 
         return saved_paths
 
@@ -816,11 +921,12 @@ class GitCatalogService:
             order.append(key)
         return [seen[k] for k in order]
 
-    def _run_git(self, args: List[str], cwd: Path, capture: bool = False) -> str:
+    def _run_git(self, args: List[str], cwd: Path, capture: bool = False, network: bool = False) -> str:
         env = os.environ.copy()
         env.setdefault("GIT_TERMINAL_PROMPT", "0")
+        extra = self._auth_header_args if network else []
         result = subprocess.run(
-            ["git", *args],
+            ["git", *extra, *args],
             cwd=str(cwd),
             env=env,
             text=True,

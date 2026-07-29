@@ -235,6 +235,28 @@ async def edit_catalog_item(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
+@router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_catalog_item(
+    item_id: uuid.UUID,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Delete a catalog item: removes its file/folder from git (commit + push
+    on the item's own branch) and deactivates the DB row. Same ownership
+    check as editing — only the uploader (their own personal/<username>
+    branch) or a maintainer may do this.
+    """
+    item = await _get_catalog_item(item_id, db)
+    user = await _require_catalog_editor(request, item, db)
+    svc = GitCatalogService(db)
+    author_name = user.username or user.email.split("@", 1)[0]
+    try:
+        await svc.delete_item(item, author_name=author_name, author_email=user.email, is_maintainer=user.is_maintainer)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+
 @router.post("/{item_id}/generate-description")
 async def generate_catalog_description(
     item_id: uuid.UUID,
@@ -258,6 +280,7 @@ async def upload_catalog_item(
     kind: str,
     request: Request,
     item_name: Optional[str] = Form(default=None),
+    description: Optional[str] = Form(default=None),
     allow_existing_other_user: bool = Form(default=False),
     files: List[UploadFile] = File(...),
     db: AsyncSession = Depends(get_db),
@@ -289,7 +312,9 @@ async def upload_catalog_item(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"code": exc.code, "message": exc.message})
     svc = GitCatalogService(db)
     try:
-        return await svc.upload_files(kind=kind, username=username, email=user.email, files=files, item_name=item_name)
+        return await svc.upload_files(
+            kind=kind, username=username, email=user.email, files=files, item_name=item_name, description=description
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
@@ -379,19 +404,34 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
     except (RuntimeError, FileNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
-    # Always pin the downloaded archive to the resolved version number — never
-    # ship an unversioned "latest" filename that could silently overwrite an
-    # older download or leave users unsure which revision they installed.
+    # Always pin the downloaded file/archive to the resolved version number —
+    # never ship an unversioned "latest" filename that could silently
+    # overwrite an older download or leave users unsure which revision they
+    # installed.
     version = await svc.resolve_version(item)
+
+    if path.is_file():
+        # Single-file items (hooks, schedulers, agents) download as their
+        # own raw file instead of being wrapped in a zip. This matters for
+        # e.g. a Scheduler export: the AAP VS Code extension detects a
+        # scheduler-export JSON when it's opened in the editor and offers a
+        # one-click "Import into AAP Scheduler" prompt — which only fires
+        # if double-clicking the download opens the JSON directly, not a
+        # zip that would first need to be extracted.
+        data = path.read_bytes()
+        filename = f"{item.kind}-{item.slug}-{version}{path.suffix}"
+        media_type = "application/json" if path.suffix.lower() == ".json" else "application/octet-stream"
+        return StreamingResponse(
+            iter([data]),
+            media_type=media_type,
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
 
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as archive:
-        if path.is_file():
-            archive.write(path, arcname=path.name)
-        else:
-            for child in path.rglob("*"):
-                if child.is_file():
-                    archive.write(child, arcname=child.relative_to(path.parent).as_posix())
+        for child in path.rglob("*"):
+            if child.is_file():
+                archive.write(child, arcname=child.relative_to(path.parent).as_posix())
     zip_buffer.seek(0)
     filename = f"{item.kind}-{item.slug}-{version}.zip"
     return StreamingResponse(

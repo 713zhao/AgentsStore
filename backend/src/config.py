@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     git_catalog_root: str = ".github"
     git_catalog_branch_prefix: str = "feature/"
     git_catalog_sync_interval_hours: int = 24
+    # Personal Access Token auth for the GHE remote (password auth is
+    # rejected there). Required for clone/fetch/pull/push to succeed
+    # instead of failing with "terminal prompts disabled".
+    git_catalog_username: str = ""
+    git_catalog_token: str = ""
     
     model_config = SettingsConfigDict(
         env_file=".env",
