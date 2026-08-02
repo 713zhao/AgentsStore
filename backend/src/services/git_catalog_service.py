@@ -381,7 +381,6 @@ class GitCatalogService:
             raise RuntimeError(f"Could not read item files: {exc}") from exc
 
         content = await asyncio.to_thread(self._read_item_full_text, path)
-        result = await LLMService().analyze_catalog_item(item.kind, item.name, item.git_path, content)
         result = await LLMService().analyze_catalog_item(item.kind, item.name, self._repo_git_path(item.git_path), content)
         description = (result.get("description") or "").strip()
         tags = result.get("tags") or []
@@ -937,6 +936,7 @@ class GitCatalogService:
         kinds: set[str],
         allowed_repo_git_paths: Optional[set[str]] = None,
     ) -> None:
+        seen_paths: set[str] = set()
         try:
             await asyncio.to_thread(self._checkout_catalog_branch, branch_name)
             for kind in kinds:
@@ -946,6 +946,7 @@ class GitCatalogService:
                     repo_git_path = self._to_git_path(entry_path)
                     if allowed_repo_git_paths is not None and repo_git_path not in allowed_repo_git_paths:
                         continue
+                    seen_paths.add(self._storage_git_path(branch_name, repo_git_path))
                     commit_info = await asyncio.to_thread(self._last_commit_info, repo_git_path)
                     commit_info["authors"] = await asyncio.to_thread(self._all_authors, repo_git_path)
                     # Allow LLM analysis here too so items that only ever exist on a
@@ -955,10 +956,37 @@ class GitCatalogService:
                     await self._upsert_catalog_item(kind, entry_path, repo_git_path, commit_info, branch_name, allow_analysis=True)
                     if kind == "agents":
                         await self._upsert_agent_from_git(entry_path, repo_git_path, commit_info, branch_name)
+            # Only deactivate items removed from the branch when this was a full,
+            # unrestricted scan of every kind (allowed_repo_git_paths is None).
+            # `_sync_uploaded_branch_items` passes a restricted set covering only
+            # the just-uploaded files for a single kind - running deactivation
+            # there would incorrectly hide every other pre-existing item on the
+            # branch that simply wasn't part of this particular upload.
+            if allowed_repo_git_paths is None and kinds == set(CATALOG_DEFINITIONS.keys()):
+                await self._deactivate_missing_branch_items(branch_name, seen_paths)
             await self.db.commit()
         finally:
             if (self.repo_path / ".git").exists():
                 await asyncio.to_thread(self._checkout_catalog_branch, self.main_branch)
+
+    async def _deactivate_missing_branch_items(self, branch_name: str, seen_paths: set[str]) -> None:
+        """Soft-delete catalog items/agents still marked active for `branch_name`
+        whose git file is no longer present on that branch (e.g. deleted directly
+        via git rather than through the app's own delete_item()/UI flow).
+
+        Mirrors `_deactivate_missing_items` (which does this for `main`) but is
+        scoped to a single personal/project branch so it can run per-branch
+        inside `_sync_branch_items` without touching other branches' rows.
+        """
+        result = await self.db.execute(select(CatalogItem).where(CatalogItem.branch == branch_name))
+        for item in result.scalars().all():
+            if item.is_active and item.git_path not in seen_paths:
+                item.is_active = False
+
+        agent_result = await self.db.execute(select(Agent).where(Agent.source_branch == branch_name))
+        for agent in agent_result.scalars().all():
+            if agent.is_active and agent.source_git_path not in seen_paths:
+                agent.is_active = False
 
     def _write_uploads_to_branch(
         self,

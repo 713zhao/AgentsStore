@@ -31,7 +31,10 @@ vio_config = config.get('vio', {})
 # The real token is provisioned via the VIO_API_TOKEN system/user environment
 # variable, not config.yaml (config.yaml only serves as an optional override
 # for local/dev use). VIO is the only allowed AI endpoint.
-API_TOKEN = vio_config.get('api_token') or os.environ.get('VIO_API_TOKEN')
+# Env var must take precedence: config.yaml's own value is just the
+# "dev_token_placeholder" string (non-empty, so `or` would always win over
+# the env var if checked first), never a real credential.
+API_TOKEN = os.environ.get('VIO_API_TOKEN') or vio_config.get('api_token')
 BASE_URL = vio_config.get('base_url', 'https://vio.automotive-wan.com:446')
 HEADERS = vio_config.get('headers', {})
 EMBEDDING_MODEL = vio_config.get('embedding_model', 'amazon.titan-embed-text-v2:0')
