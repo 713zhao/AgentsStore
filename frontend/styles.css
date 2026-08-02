@@ -394,6 +394,11 @@ body {
     color: #2349a6;
 }
 
+.badge-project {
+    background: #fdeccb;
+    color: #8a5a00;
+}
+
 .maturity-tier {
     min-width: 1.9rem;
     justify-content: center;

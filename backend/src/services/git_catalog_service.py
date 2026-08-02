@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Iterable, List, Optional
 
+import yaml
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +57,7 @@ class GitCatalogService:
         self.main_branch = settings.git_catalog_main_branch
         self.catalog_root = settings.git_catalog_root.strip("/")
         self.branch_prefix = settings.git_catalog_branch_prefix.strip("/")
+        self.project_branch_prefix = settings.git_catalog_project_branch_prefix.strip("/")
         self._auth_header_args = self._build_auth_header_args()
 
     def _build_auth_header_args(self) -> List[str]:
@@ -107,7 +109,15 @@ class GitCatalogService:
         self._validate_kind(kind)
         limit = min(limit, 100)
         offset = (page - 1) * limit
-        query = select(CatalogItem).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+        # Discover listing (skills/scripts/mcp-servers/hooks): show `main` +
+        # `personal/<user>` branch items, but exclude `projects/<name>` branch
+        # items - those belong only on the dedicated Project page
+        # (get_project_items), not here.
+        query = select(CatalogItem).where(
+            CatalogItem.kind == kind,
+            CatalogItem.is_active == True,  # noqa: E712
+            ~CatalogItem.branch.like(f"{self.project_branch_prefix}/%"),
+        )
         if search:
             term = f"%{search.lower()}%"
             query = query.where(
@@ -560,12 +570,15 @@ class GitCatalogService:
         item.name = self._display_name(entry_path)
         item.slug = self._slug(item.name)
         item.branch = branch_name
-        item.author_name = commit_info.get("author_name")
-        item.author_email = commit_info.get("author_email")
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
         contributors = commit_info.get("authors") or []
         preview = self._read_preview(entry_path)
+        # Prefer the author declared in the file's own frontmatter metadata over
+        # the git commit author, since the committer may just be whoever synced
+        # the branch rather than the actual owner of the agent/skill/script.
+        item.author_name = self._frontmatter_author(preview) or commit_info.get("author_name")
+        item.author_email = commit_info.get("author_email")
         version = self._extract_version_from_text(preview) or "v01.01.01"
         meta = self._catalog_metadata(item)
         meta.update({
@@ -576,16 +589,56 @@ class GitCatalogService:
             "version": version,
             "maturity_status": self._catalog_maturity_status(item, meta),
         })
-        item.metadata_json = json.dumps(meta)
-        if allow_analysis and (not item.description or not self._has_tags(item.tags)):
+        # A description is only considered "final" once the LLM has actually produced
+        # it (or we've accepted the author's own frontmatter description as good
+        # enough). Re-running the LLM analysis on every sync would be wasteful once
+        # an item already has a good result, so we cache the git commit sha that was
+        # analyzed (`meta["analyzed_commit_sha"]`) - this is the same per-path commit
+        # sha already computed for `item.last_commit_sha` (via `_last_commit_info`),
+        # so it precisely reflects "has this file's content changed since we last
+        # summarized it" without needing a separate timestamp. Only a "fallback"
+        # (low-quality heuristic) result keeps being retried unconditionally on every
+        # sync, since it means analysis never actually succeeded for this item.
+        # Fallback priority when the LLM is unavailable/fails: the author's own
+        # declared `description:` frontmatter field (reliable, human-written) beats
+        # the crude "first non-empty line" heuristic, which often just echoes a
+        # frontmatter `name:` line or other noise.
+        frontmatter_description = self._frontmatter_description(preview)
+        current_sha = commit_info.get("sha")
+        content_changed = bool(current_sha) and current_sha != meta.get("analyzed_commit_sha")
+        description_source = meta.get("description_source")
+        needs_analysis = allow_analysis and (
+            not item.description
+            or not self._has_tags(item.tags)
+            or description_source == "fallback"
+            or (description_source in ("llm", "frontmatter") and content_changed)
+        )
+        if needs_analysis:
             analysis = await self._analyze_catalog_item(kind, item.name, repo_git_path, entry_path)
-            if not item.description:
-                item.description = analysis.get("description") or item.description
+            analyzed_description = (analysis.get("description") or "").strip()
+            if analyzed_description and analysis.get("source") == "llm":
+                item.description = analyzed_description
+                meta["description_source"] = "llm"
+                meta["analyzed_commit_sha"] = current_sha
+            elif frontmatter_description:
+                item.description = frontmatter_description
+                meta["description_source"] = "frontmatter"
+                meta["analyzed_commit_sha"] = current_sha
+            elif analyzed_description:
+                item.description = analyzed_description
+                meta["description_source"] = "fallback"
+                meta.pop("analyzed_commit_sha", None)
+            elif not item.description:
+                item.description = self._first_meaningful_line(preview) or f"Git-backed {kind[:-1] if kind.endswith('s') else kind} from {repo_git_path}"
+                meta["description_source"] = "fallback"
+                meta.pop("analyzed_commit_sha", None)
             if not self._has_tags(item.tags):
                 tags = analysis.get("tags") or []
                 item.tags = json.dumps(tags) if tags else item.tags
         elif not item.description:
-            item.description = self._first_meaningful_line(preview) or f"Git-backed {kind[:-1] if kind.endswith('s') else kind} from {repo_git_path}"
+            item.description = frontmatter_description or self._first_meaningful_line(preview) or f"Git-backed {kind[:-1] if kind.endswith('s') else kind} from {repo_git_path}"
+            meta["description_source"] = "frontmatter" if frontmatter_description else "fallback"
+        item.metadata_json = json.dumps(meta)
         item.is_active = True
 
     async def _upsert_agent_from_git(self, entry_path: Path, repo_git_path: str, commit_info: dict, branch_name: str) -> None:
@@ -595,7 +648,7 @@ class GitCatalogService:
         agent = result.scalar_one_or_none()
         content = self._read_preview(entry_path)
         name = self._display_name(entry_path)
-        description = self._first_meaningful_line(content) or f"Git-backed agent from {repo_git_path}"
+        description = self._frontmatter_description(content) or self._first_meaningful_line(content) or f"Git-backed agent from {repo_git_path}"
         # Prefer the AI-generated catalog summary (already computed for this git_path in
         # the same sync pass) so agent cards match the catalog "agents" tab and never
         # show a name-only / empty description.
@@ -640,6 +693,11 @@ class GitCatalogService:
         contributor_names = [a.get("name") for a in (commit_info.get("authors") or []) if a.get("name")]
         if not contributor_names and commit_info.get("author_name"):
             contributor_names = [commit_info.get("author_name")]
+        frontmatter_author = self._frontmatter_author(content)
+        if frontmatter_author:
+            # Surface the metadata-declared author as the primary contributor
+            # so agent cards display the actual owner, not just the last committer.
+            contributor_names = [frontmatter_author] + [n for n in contributor_names if n != frontmatter_author]
         agent.contributors = json.dumps(contributor_names) if contributor_names else None
         agent.attached_files = json.dumps(attached_files)
         agent.source_kind = "agents"
@@ -684,6 +742,28 @@ class GitCatalogService:
             if agent.source_git_path not in seen_paths:
                 agent.is_active = False
 
+    async def _deactivate_branches_removed_from_remote(self, prefix: str, live_branches: set[str]) -> None:
+        """Deactivate catalog items/agents left over from a `<prefix>/*` branch that
+        no longer exists on origin.
+
+        `sync_all_personal_branches()`/`sync_all_project_branches()` only ever loop
+        over branches `_list_local_branches_with_prefix()` currently reports (origin
+        is the source of truth, and it already prunes stale local branch heads) - a
+        branch that was deleted upstream is simply never visited again, so without
+        this step its previously-synced rows would stay `is_active=True` forever
+        and keep showing in the UI even though the source branch is gone.
+        """
+        result = await self.db.execute(select(CatalogItem).where(CatalogItem.branch.like(f"{prefix}/%")))
+        for item in result.scalars().all():
+            if item.is_active and item.branch not in live_branches:
+                item.is_active = False
+
+        agent_result = await self.db.execute(select(Agent).where(Agent.source_branch.like(f"{prefix}/%")))
+        for agent in agent_result.scalars().all():
+            if agent.is_active and agent.source_branch not in live_branches:
+                agent.is_active = False
+        await self.db.commit()
+
     async def _sync_uploaded_branch_items(self, kind: str, branch_name: str, saved_paths: List[str]) -> None:
         entry_git_paths = self._catalog_entry_git_paths(kind, saved_paths)
         await self._sync_branch_items(branch_name, {kind}, entry_git_paths)
@@ -705,7 +785,142 @@ class GitCatalogService:
         all_kinds = set(CATALOG_DEFINITIONS.keys())
         for branch_name in branches:
             await self._sync_branch_items(branch_name, all_kinds)
+        await self._deactivate_branches_removed_from_remote(self.branch_prefix, set(branches))
         return len(branches)
+
+    async def sync_all_project_branches(self) -> int:
+        """Sync every `projects/<name>` branch for every catalog kind.
+
+        Mirrors `sync_all_personal_branches` but for project branches, which
+        hold project-specific agents/skills/scripts curated by a team rather
+        than a single user's personal uploads.
+        """
+        try:
+            branches = await asyncio.to_thread(self._list_local_project_branches)
+        except RuntimeError:
+            return 0
+        all_kinds = set(CATALOG_DEFINITIONS.keys())
+        for branch_name in branches:
+            await self._sync_branch_items(branch_name, all_kinds)
+        await self._deactivate_branches_removed_from_remote(self.project_branch_prefix, set(branches))
+        return len(branches)
+
+    async def sync_all(self) -> dict:
+        """Full catalog sync: main branch + every personal branch + every project
+        branch. Used by both the manual `POST /api/catalog/sync` endpoint and the
+        automatic background loop (`_catalog_sync_loop` in main.py) so the two
+        trigger paths always perform the exact same work instead of the manual
+        endpoint doing a partial (main-only) sync.
+        """
+        synced_main = await self.sync_from_main()
+        synced_personal = await self.sync_all_personal_branches()
+        synced_projects = await self.sync_all_project_branches()
+        return {
+            "synced": synced_main,
+            "synced_personal_branches": synced_personal,
+            "synced_project_branches": synced_projects,
+        }
+
+    async def list_project_names(self) -> List[dict]:
+        """Return every known project derived from `projects/<name>` branches."""
+        try:
+            branches = await asyncio.to_thread(self._list_local_project_branches)
+        except RuntimeError:
+            branches = []
+        projects = []
+        for branch_name in branches:
+            project_id = branch_name.split("/", 1)[1] if "/" in branch_name else branch_name
+            projects.append({
+                "id": project_id,
+                "name": self._project_display_name(project_id),
+                "branch": branch_name,
+            })
+        return projects
+
+    async def get_project_items(self, project_id: str) -> dict:
+        """Return project-specific catalog items plus reused main-branch agents.
+
+        Top section: items committed under the project's own
+        `projects/<project_id>` branch (agents, skills, scripts, mcp-servers,
+        hooks) that are NOT already identical copies of a `main`-branch item
+        (those are considered "reused" and are omitted here to avoid showing
+        them twice). Bottom section: agents already available on `main` that
+        the project can reuse without any project-specific fork.
+        """
+        branch_name = f"{self.project_branch_prefix}/{project_id}"
+        result = await self.db.execute(
+            select(CatalogItem).where(CatalogItem.branch == branch_name, CatalogItem.is_active == True)  # noqa: E712
+        )
+        project_rows = list(result.scalars().all())
+        if not project_rows:
+            raise FileNotFoundError(project_id)
+
+        main_all_result = await self.db.execute(
+            select(CatalogItem.kind, CatalogItem.git_path).where(
+                CatalogItem.branch == self.main_branch,
+                CatalogItem.is_active == True,  # noqa: E712
+            )
+        )
+        # `git_path` is stored as a plain repo path on `main` but as
+        # "<branch>::<repo path>" on non-main branches, so normalize both
+        # sides via `_repo_git_path()` before comparing.
+        main_paths = {(kind, self._repo_git_path(git_path)) for kind, git_path in main_all_result.all()}
+
+        sections: dict[str, list] = {kind: [] for kind in CATALOG_DEFINITIONS}
+        for item in sorted(project_rows, key=lambda i: (i.kind, (i.name or "").lower())):
+            if (item.kind, self._repo_git_path(item.git_path)) in main_paths:
+                continue  # reused unchanged from main - shown in main_agents / not duplicated here
+            sections.setdefault(item.kind, []).append(await self._catalog_item_payload(item))
+
+        main_result = await self.db.execute(
+            select(CatalogItem).where(
+                CatalogItem.kind == "agents",
+                CatalogItem.branch == self.main_branch,
+                CatalogItem.is_active == True,  # noqa: E712
+            ).order_by(CatalogItem.name.asc())
+        )
+        main_agents = [await self._catalog_item_payload(item) for item in main_result.scalars().all()]
+
+        return {
+            "id": project_id,
+            "name": self._project_display_name(project_id),
+            "branch": branch_name,
+            "sections": sections,
+            "main_agents": main_agents,
+        }
+
+    async def _catalog_item_payload(self, item: CatalogItem) -> dict:
+        try:
+            tags = json.loads(item.tags) if item.tags else []
+        except (json.JSONDecodeError, ValueError, TypeError):
+            tags = []
+        meta = self._catalog_metadata(item)
+        return {
+            "id": item.id,
+            "kind": item.kind,
+            "name": item.name,
+            "slug": item.slug,
+            "description": item.description,
+            "tags": tags if isinstance(tags, list) else [],
+            "git_path": self._repo_git_path(item.git_path),
+            "branch": item.branch,
+            "author_name": item.author_name,
+            "author_email": item.author_email,
+            "version": await self._resolve_item_version(item),
+            "maturity_tier": self._catalog_maturity_tier(item.branch),
+            "maturity_status": self._catalog_maturity_status(item, meta),
+            "last_commit_sha": item.last_commit_sha,
+            "last_commit_at": item.last_commit_at,
+            "like_count": item.like_count or 0,
+            "comment_count": item.comment_count or 0,
+            "is_active": item.is_active,
+            "created_at": item.created_at,
+            "updated_at": item.updated_at,
+        }
+
+    def _project_display_name(self, project_id: str) -> str:
+        cleaned = re.sub(r"[-_]+", " ", str(project_id or "").strip())
+        return cleaned.title() if cleaned else project_id
 
     async def _sync_branch_items(
         self,
@@ -724,7 +939,11 @@ class GitCatalogService:
                         continue
                     commit_info = await asyncio.to_thread(self._last_commit_info, repo_git_path)
                     commit_info["authors"] = await asyncio.to_thread(self._all_authors, repo_git_path)
-                    await self._upsert_catalog_item(kind, entry_path, repo_git_path, commit_info, branch_name, allow_analysis=False)
+                    # Allow LLM analysis here too so items that only ever exist on a
+                    # personal/project branch (not yet merged to main) still get a
+                    # generated description/tags instead of being stuck with the
+                    # generic placeholder text forever.
+                    await self._upsert_catalog_item(kind, entry_path, repo_git_path, commit_info, branch_name, allow_analysis=True)
                     if kind == "agents":
                         await self._upsert_agent_from_git(entry_path, repo_git_path, commit_info, branch_name)
             await self.db.commit()
@@ -802,10 +1021,16 @@ class GitCatalogService:
         self._checkout_upload_branch(normalized_branch)
 
     def _list_local_personal_branches(self) -> List[str]:
+        return self._list_local_branches_with_prefix(self.branch_prefix)
+
+    def _list_local_project_branches(self) -> List[str]:
+        return self._list_local_branches_with_prefix(self.project_branch_prefix)
+
+    def _list_local_branches_with_prefix(self, prefix: str) -> List[str]:
         if not (self.repo_path / ".git").exists():
             self._ensure_main_checkout()
         output = self._run_git(
-            ["for-each-ref", "--format=%(refname:short)", f"refs/heads/{self.branch_prefix}", f"refs/remotes/origin/{self.branch_prefix}"],
+            ["for-each-ref", "--format=%(refname:short)", f"refs/heads/{prefix}", f"refs/remotes/origin/{prefix}"],
             cwd=self.repo_path,
             capture=True,
         )
@@ -817,9 +1042,9 @@ class GitCatalogService:
                 continue
             if candidate.startswith("origin/"):
                 candidate = candidate.split("/", 1)[1]
-                if candidate.startswith(f"{self.branch_prefix}/"):
+                if candidate.startswith(f"{prefix}/"):
                     remote_branches.add(candidate)
-            elif candidate.startswith(f"{self.branch_prefix}/"):
+            elif candidate.startswith(f"{prefix}/"):
                 local_heads.add(candidate)
 
         # Origin is the source of truth. A local branch head whose remote
@@ -1022,15 +1247,74 @@ class GitCatalogService:
     async def _analyze_catalog_item(self, kind: str, name: str, git_path: str, entry_path: Path) -> dict:
         content = await asyncio.to_thread(self._read_catalog_summary, entry_path)
         try:
-            return await LLMService().analyze_catalog_item(kind, name, git_path, content)
+            result = await LLMService().analyze_catalog_item(kind, name, git_path, content)
+            result["source"] = "llm"
+            return result
         except Exception:
-            return fallback_catalog_analysis(kind, name, git_path, content)
+            result = fallback_catalog_analysis(kind, name, git_path, content)
+            result["source"] = "fallback"
+            return result
 
     def _first_meaningful_line(self, content: str) -> Optional[str]:
         for line in content.splitlines():
             clean = line.strip().lstrip("#").strip()
             if clean and not clean.startswith("---"):
                 return clean[:500]
+        return None
+
+    def _extract_frontmatter(self, text: str) -> dict:
+        """Parse the leading `---`-delimited YAML frontmatter block, if any."""
+        if not text:
+            return {}
+        stripped = text.lstrip()
+        if not stripped.startswith("---"):
+            return {}
+        parts = stripped.split("---", 2)
+        if len(parts) < 3:
+            return {}
+        try:
+            data = yaml.safe_load(parts[1])
+        except yaml.YAMLError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _frontmatter_author(self, text: str) -> Optional[str]:
+        """Return the author declared in an agent/skill/script's own frontmatter metadata.
+
+        Agent files use `metadata.author/contact`, skill files use
+        `metadata.author` (both may also appear at the top level). This is
+        preferred over the git commit author since it reflects who actually
+        owns/maintains the content rather than who last committed it.
+        """
+        frontmatter = self._extract_frontmatter(text)
+        if not frontmatter:
+            return None
+        metadata = frontmatter.get("metadata")
+        candidates = []
+        if isinstance(metadata, dict):
+            candidates.append(metadata.get("author/contact"))
+            candidates.append(metadata.get("author"))
+        candidates.append(frontmatter.get("author/contact"))
+        candidates.append(frontmatter.get("author"))
+        for candidate in candidates:
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        return None
+
+    def _frontmatter_description(self, text: str) -> Optional[str]:
+        """Return the `description` field declared in the file's own YAML frontmatter.
+
+        Agent/skill/script files typically declare a top-level `description: "..."`
+        that the author wrote themselves. This is a much more reliable fallback than
+        guessing from the first line of content when LLM-based analysis is
+        unavailable, fails, or returns malformed output.
+        """
+        frontmatter = self._extract_frontmatter(text)
+        if not frontmatter:
+            return None
+        candidate = frontmatter.get("description")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:500]
         return None
 
     def _catalog_metadata(self, item: Optional[CatalogItem]) -> dict:
@@ -1060,7 +1344,12 @@ class GitCatalogService:
         return self._suggested_maturity_status(item_name)
 
     def _catalog_maturity_tier(self, branch: Optional[str]) -> str:
-        return "certified" if self._is_certified_branch(branch) else "personal"
+        if self._is_certified_branch(branch):
+            return "certified"
+        normalized_branch = str(branch or "").strip().lower()
+        if normalized_branch.startswith(f"{self.project_branch_prefix.lower()}/"):
+            return "project"
+        return "personal"
 
     def _catalog_maturity_status(self, item: Optional[CatalogItem], meta: Optional[dict] = None) -> str:
         raw_meta = meta if isinstance(meta, dict) else self._catalog_metadata(item)

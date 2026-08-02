@@ -124,7 +124,7 @@
                     <span class="badge version-badge">${version}</span>
                 </div>
                 <div class="card-meta-right">
-                    <span class="badge maturity-tier badge-${maturityTier}">${maturityTier === 'certified' ? 'C' : 'P'}</span>
+                    <span class="badge maturity-tier badge-${maturityTier}">${maturityTier === 'certified' ? 'C' : (maturityTier === 'project' ? '📁' : 'P')}</span>
                 </div>
             </div>
             <h3 class="agent-card-name">${name}</h3>

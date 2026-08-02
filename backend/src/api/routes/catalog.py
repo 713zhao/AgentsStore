@@ -135,6 +135,23 @@ async def _catalog_name_conflicts(kind: str, item_name: str, user: User, db: Asy
     }
 
 
+@router.get("/projects")
+async def list_catalog_projects(db: AsyncSession = Depends(get_db)):
+    """List every project derived from `projects/<name>` branches in the catalog repo."""
+    svc = GitCatalogService(db)
+    projects = await svc.list_project_names()
+    return {"items": projects, "total": len(projects)}
+
+
+@router.get("/projects/{project_id}")
+async def get_catalog_project(project_id: str, db: AsyncSession = Depends(get_db)):
+    svc = GitCatalogService(db)
+    try:
+        return await svc.get_project_items(project_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Project not found")
+
+
 @router.get("/{kind}", response_model=CatalogListResponse)
 async def list_catalog_items(
     kind: str,
@@ -162,14 +179,20 @@ async def check_catalog_duplicate(
     return await _catalog_name_conflicts(kind, item_name, user, db)
 
 
+
 @router.post("/sync", status_code=status.HTTP_200_OK)
 async def sync_catalog(db: AsyncSession = Depends(get_db)):
+    """Manually trigger a full catalog sync (main + personal + project branches).
+
+    Shares `GitCatalogService.sync_all()` with the automatic background loop
+    (`_catalog_sync_loop` in main.py) so both trigger paths perform identical work.
+    """
     svc = GitCatalogService(db)
     try:
-        synced = await svc.sync_from_main()
+        result = await svc.sync_all()
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
-    return {"synced": synced}
+    return result
 
 
 @router.get("/detail/{item_id}")

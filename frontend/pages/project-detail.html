@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Project — UX Agents Store</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .project-section { margin-top: 2rem; }
+        .project-section h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: 0.75rem; }
+        .project-kind-heading { margin: 1.1rem 0 0.5rem; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); }
+        .agent-item small { display: block; margin-top: 0.35rem; }
+        #errorState { display: none; }
+        #projectContent { display: none; }
+    </style>
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="navbar-container">
+        <a href="/" class="logo">🤖 UX Agents Store</a>
+        <ul class="nav-menu">
+            <li><a href="/" class="nav-link">Discover</a></li>
+            <li><span class="nav-link" style="cursor:default;opacity:0.7">Project View</span></li>
+        </ul>
+    </div>
+</nav>
+
+<main class="container" style="max-width:960px;margin:0 auto;padding:1.5rem 1rem 3rem">
+
+    <div class="page-header" style="padding:0 0 0.25rem">
+        <h1 id="projectTitle">Loading project…</h1>
+    </div>
+    <p id="projectBranch" style="color:var(--text-muted);font-size:0.85rem;margin:0 0 1rem"></p>
+
+    <div class="loading" id="loadingState">
+        <div class="spinner"></div>
+        <p>Loading project…</p>
+    </div>
+
+    <div class="empty-state" id="errorState"></div>
+
+    <div id="projectContent">
+        <section class="project-section">
+            <h2>📁 Project Agents, Skills &amp; Scripts</h2>
+            <div id="projectItemsList"></div>
+        </section>
+        <section class="project-section">
+            <h2>🔁 Reused Main-Branch Agents</h2>
+            <div id="mainAgentsList"></div>
+        </section>
+    </div>
+
+</main>
+
+<!-- Comments Modal -->
+<div id="commentsModal" class="modal" style="display:none">
+    <div class="modal-content modal-content-lg">
+        <button class="close" onclick="closeCommentsModal()">&times;</button>
+        <h2 id="commentsModalTitle">Comments</h2>
+        <div id="commentsList" class="comments-list"></div>
+        <div id="commentsLoginPrompt" class="comments-login-prompt" style="display:none">
+            <p>Please <a href="/" target="_blank">sign in</a> on the main Agents Store page to leave a comment.</p>
+        </div>
+        <form id="commentForm" class="comment-form" style="display:none" onsubmit="submitComment(event)">
+            <textarea id="commentContent" class="comment-textarea" placeholder="Write your feedback…" rows="3" maxlength="2000" required></textarea>
+            <button type="submit" class="btn btn-primary">Post Comment</button>
+        </form>
+    </div>
+</div>
+
+<script>
+const API_BASE = `http://${window.location.hostname}:8001/api`;
+const _params = new URLSearchParams(window.location.search);
+const _projectId = _params.get('project');
+
+const KIND_LABELS = {
+    agents: 'Agents',
+    skills: 'Skills',
+    scripts: 'Scripts',
+    'mcp-servers': 'MCP Servers',
+    hooks: 'Hooks',
+};
+
+function esc(str) {
+    return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function renderItemRow(item) {
+    const maturityTier = item.maturity_tier || 'personal';
+    const maturityStatus = item.maturity_status || 'new';
+    const desc = (item.description || 'No description available yet.');
+    const truncated = desc.length > 160 ? desc.slice(0, 160) + '…' : desc;
+    return `
+    <div class="agent-item">
+        <div style="flex:1;min-width:0">
+            <h3>${esc(item.name)} <span class="badge">${esc(item.kind)}</span></h3>
+            <p>${esc(truncated)}</p>
+            <small style="color:var(--text-muted)">by ${esc(item.author_name || item.author_email || 'Unknown')} · ${esc(item.version || 'v01.01.01')}</small>
+        </div>
+        <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
+            <span class="badge badge-${esc(maturityTier)}">${esc(maturityTier)}</span>
+            <span class="badge badge-${esc(maturityStatus)}">${esc(maturityStatus)}</span>
+            <a class="btn btn-secondary btn-sm" href="${API_BASE}/catalog/${encodeURIComponent(item.id)}/install">⬇ Download</a>
+        </div>
+    </div>`;
+}
+
+function renderCardMetaRow(categoryLabel, status, version, tier) {
+    const safeCategory = esc(categoryLabel || 'general');
+    const safeStatus = esc(status || 'new');
+    const safeVersion = esc(version || 'v01.01.01');
+    const safeTier = esc(tier || 'personal');
+    const tierShort = safeTier === 'certified' ? 'C' : (safeTier === 'project' ? '📁' : 'P');
+    return `<div class="card-meta-row">
+        <div class="card-meta-left">
+            <span class="category badge">${safeCategory}</span>
+            <span class="badge maturity-status badge-${safeStatus}">${safeStatus}</span>
+            <span class="badge version-badge">${safeVersion}</span>
+        </div>
+        <div class="card-meta-right">
+            <span class="badge maturity-tier badge-${safeTier}">${tierShort}</span>
+        </div>
+    </div>`;
+}
+
+/** Card-style renderer for the project-specific top section (matches the Agents page card look). */
+function renderProjectItemCard(item) {
+    const author = item.author_name || item.author_email || 'Unknown author';
+    const likes = Number(item.like_count) || 0;
+    const comments = Number(item.comment_count) || 0;
+    const name = esc(item.name || 'Unnamed item');
+    const kind = esc(item.kind || 'catalog');
+    const version = esc(item.version || 'v01.01.01');
+    const maturityTier = item.maturity_tier || 'personal';
+    const maturityStatus = item.maturity_status || 'new';
+    const desc = (item.description || 'No description available yet.');
+    const shortDesc = esc(desc.length > 140 ? desc.slice(0, 137) + '…' : desc);
+    const itemId = esc(item.id);
+    return `
+<article class="agent-card catalog-card card-status-${esc(maturityStatus)}" data-catalog-id="${itemId}">
+    <div class="agent-card-body">
+        <div class="agent-card-top">
+            ${renderCardMetaRow(kind, maturityStatus, version, maturityTier)}
+            <h3 class="agent-card-name">${name}</h3>
+            <p class="agent-card-author">by ${esc(author)}</p>
+        </div>
+        <p class="agent-card-desc">${shortDesc}</p>
+    </div>
+    <div class="agent-card-footer">
+        <div class="card-stats">
+            <button class="like-btn" data-id="${itemId}" data-liked="false" onclick="toggleProjectItemLike('${itemId}', this)" aria-label="${likes} likes">♡ ${likes}</button>
+            <button class="comment-count-btn" onclick="openProjectCommentsModal('${itemId}', '${name.replace(/'/g, "\\'")}')" aria-label="${comments} comments">💬 ${comments}</button>
+        </div>
+        <div class="card-actions">
+            <a class="btn btn-sm btn-secondary" href="${API_BASE}/catalog/${encodeURIComponent(item.id)}/install">⬇ Download</a>
+        </div>
+    </div>
+</article>`;
+}
+
+async function loadProjectDetail() {
+    const loadingEl = document.getElementById('loadingState');
+    const errorEl = document.getElementById('errorState');
+    const contentEl = document.getElementById('projectContent');
+
+    if (!_projectId) {
+        loadingEl.style.display = 'none';
+        errorEl.style.display = 'block';
+        errorEl.innerHTML = '<h3>No project specified</h3><p>Open this page from the Projects tab.</p>';
+        return;
+    }
+
+    try {
+        const res = await fetch(`${API_BASE}/catalog/projects/${encodeURIComponent(_projectId)}`);
+        if (!res.ok) {
+            throw new Error(res.status === 404 ? 'Project not found' : `HTTP ${res.status}`);
+        }
+        const data = await res.json();
+
+        document.title = `${data.name || _projectId} — Project — UX Agents Store`;
+        document.getElementById('projectTitle').textContent = `📁 ${data.name || _projectId}`;
+        document.getElementById('projectBranch').textContent = data.branch ? `Branch: ${data.branch}` : '';
+
+        const sections = data.sections || {};
+        let itemsHtml = '';
+        let totalItems = 0;
+        for (const kind of ['agents', 'skills', 'scripts', 'mcp-servers', 'hooks']) {
+            const list = sections[kind] || [];
+            if (!list.length) continue;
+            totalItems += list.length;
+            itemsHtml += `<h3 class="project-kind-heading">${KIND_LABELS[kind] || kind}</h3>` +
+                `<div class="agents-grid">${list.map(renderProjectItemCard).join('')}</div>`;
+        }
+        document.getElementById('projectItemsList').innerHTML = totalItems
+            ? itemsHtml
+            : '<p style="color:var(--text-muted)">No project-specific items found on this branch.</p>';
+
+        const mainAgents = data.main_agents || [];
+        document.getElementById('mainAgentsList').innerHTML = mainAgents.length
+            ? mainAgents.map(renderItemRow).join('')
+            : '<p style="color:var(--text-muted)">No main-branch agents available yet.</p>';
+
+        loadingEl.style.display = 'none';
+        contentEl.style.display = 'block';
+    } catch (err) {
+        loadingEl.style.display = 'none';
+        errorEl.style.display = 'block';
+        errorEl.innerHTML = `<h3>Could not load project</h3><p>${esc(err.message)}</p>`;
+    }
+}
+
+// ============================================================
+// Likes & Comments (catalog items — shares the same /api/catalog/{id}
+// like/comments endpoints and localStorage auth_token as the main SPA).
+// ============================================================
+
+function _projectAuthRequired() {
+    alert('Please sign in on the main Agents Store page to like or comment.');
+}
+
+async function toggleProjectItemLike(itemId, btn) {
+    const token = localStorage.getItem('auth_token');
+    if (!token) { _projectAuthRequired(); return; }
+    const currentlyLiked = btn.dataset.liked === 'true';
+    const action = currentlyLiked ? 'unlike' : 'like';
+    try {
+        const res = await fetch(`${API_BASE}/catalog/${encodeURIComponent(itemId)}/like`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ action }),
+        });
+        if (res.status === 401) { _projectAuthRequired(); return; }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        btn.dataset.liked = data.is_favorite ? 'true' : 'false';
+        btn.textContent = data.is_favorite ? `♥ ${data.like_count}` : `♡ ${data.like_count}`;
+        btn.style.color = data.is_favorite ? '#e74c3c' : '';
+    } catch (err) {
+        alert('Could not update like: ' + err.message);
+    }
+}
+
+let _commentsItemId = null;
+
+function openProjectCommentsModal(itemId, itemName) {
+    _commentsItemId = itemId;
+    document.getElementById('commentsModalTitle').textContent = `Comments — ${itemName}`;
+    document.getElementById('commentContent').value = '';
+    document.getElementById('commentsModal').style.display = 'flex';
+
+    const isLoggedIn = !!localStorage.getItem('auth_token');
+    document.getElementById('commentForm').style.display = isLoggedIn ? 'block' : 'none';
+    document.getElementById('commentsLoginPrompt').style.display = isLoggedIn ? 'none' : 'block';
+
+    loadComments(itemId);
+}
+
+function closeCommentsModal() {
+    document.getElementById('commentsModal').style.display = 'none';
+    _commentsItemId = null;
+}
+
+async function loadComments(itemId) {
+    const list = document.getElementById('commentsList');
+    list.innerHTML = '<p class="comments-loading">Loading comments…</p>';
+    try {
+        const res = await fetch(`${API_BASE}/catalog/${encodeURIComponent(itemId)}/comments`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const comments = await res.json();
+        list.innerHTML = comments.length
+            ? comments.map(c => `
+                <div class="comment-item">
+                    <div class="comment-meta">
+                        <span class="comment-author">${esc(c.author_username || 'Anonymous')}</span>
+                        <span class="comment-date">${new Date(c.created_at).toLocaleDateString()}</span>
+                    </div>
+                    <p class="comment-content">${esc(c.content)}</p>
+                </div>`).join('')
+            : '<p class="comments-empty">No comments yet. Be the first!</p>';
+    } catch (err) {
+        list.innerHTML = '<p class="error-message">Failed to load comments.</p>';
+    }
+}
+
+async function submitComment(event) {
+    event.preventDefault();
+    if (!_commentsItemId) return;
+    const content = document.getElementById('commentContent').value.trim();
+    if (!content) return;
+    const token = localStorage.getItem('auth_token');
+    if (!token) { _projectAuthRequired(); return; }
+    try {
+        const res = await fetch(`${API_BASE}/catalog/${encodeURIComponent(_commentsItemId)}/comments`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
+            body: JSON.stringify({ content }),
+        });
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.detail || `HTTP ${res.status}`);
+        }
+        document.getElementById('commentContent').value = '';
+        await loadComments(_commentsItemId);
+        const card = document.querySelector(`[data-catalog-id="${_commentsItemId}"]`);
+        if (card) {
+            const commentBtn = card.querySelector('.comment-count-btn');
+            if (commentBtn) {
+                const cur = parseInt(commentBtn.textContent.replace('💬', '').trim()) || 0;
+                commentBtn.textContent = `💬 ${cur + 1}`;
+                commentBtn.setAttribute('aria-label', `${cur + 1} comments`);
+            }
+        }
+    } catch (err) {
+        alert('Failed to post comment: ' + err.message);
+    }
+}
+
+loadProjectDetail();
+</script>
+</body>
+</html>

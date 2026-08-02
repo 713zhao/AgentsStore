@@ -418,8 +418,12 @@ class LLMService:
         
         result = await self._call_with_fallback_prompt(system_prompt, user_message)
         
+        text = result.strip()
+        fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+        if fence_match:
+            text = fence_match.group(1).strip()
         try:
-            data = json.loads(result.strip())
+            data = json.loads(text)
         except (json.JSONDecodeError, ValueError):
             data = {}
         

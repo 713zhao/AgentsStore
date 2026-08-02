@@ -69,12 +69,12 @@ async def _catalog_sync_loop():
             if database_module.async_session is not None:
                 async with database_module.async_session() as session:
                     service = GitCatalogService(session)
-                    synced = await service.sync_from_main()
-                    personal_branches = await service.sync_all_personal_branches()
+                    result = await service.sync_all()
                     logger.info(
                         "Git catalog sync complete",
-                        synced=synced,
-                        personal_branches=personal_branches,
+                        synced=result.get("synced"),
+                        personal_branches=result.get("synced_personal_branches"),
+                        project_branches=result.get("synced_project_branches"),
                     )
         except Exception as exc:
             logger.warning("Git catalog sync failed", error=str(exc))

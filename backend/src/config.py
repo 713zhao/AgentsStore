@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     git_catalog_main_branch: str = "main"
     git_catalog_root: str = ".github"
     git_catalog_branch_prefix: str = "feature/"
+    git_catalog_project_branch_prefix: str = "projects"
     git_catalog_sync_interval_hours: int = 24
     # Personal Access Token auth for the GHE remote (password auth is
     # rejected there). Required for clone/fetch/pull/push to succeed

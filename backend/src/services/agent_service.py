@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, or_, and_
 from sqlalchemy.orm import selectinload
 
+from ..config import settings
 from ..models import Agent, AgentVersion, User, UserAgentInteraction, AgentComment
 
 
@@ -49,8 +50,23 @@ class AgentService:
         limit = min(limit, 100)
         offset = (page - 1) * limit
 
-        # Start with base query
-        query = select(Agent).where(Agent.is_active == True)  # noqa: E712
+        # Start with base query. This endpoint is the general Discover listing,
+        # which shows `main`-branch AND `personal/<user>`-branch agents (a
+        # personal copy is still "everyone's" content until it's organized under
+        # a project) plus branch-less (natively-created, non-git) agents.
+        # `projects/<name>`-branch agents are intentionally excluded here - they
+        # belong only on the dedicated Project page (get_project_items), not
+        # Discover. The by-name dedup below still prefers a main-branch copy
+        # over a personal-branch copy when both share a name.
+        project_prefix = settings.git_catalog_project_branch_prefix.strip("/")
+        query = select(Agent).where(
+            Agent.is_active == True,  # noqa: E712
+            or_(
+                Agent.source_branch.is_(None),
+                Agent.source_branch == "",
+                ~Agent.source_branch.like(f"{project_prefix}/%"),
+            ),
+        )
         
         # Only join User if we need to filter by author
         if author:
@@ -494,7 +510,12 @@ def _default_maturity_status_for_branch(branch: Optional[str], name: Optional[st
 
 
 def _maturity_tier_from_branch(branch: Optional[str]) -> str:
-    return "certified" if branch in {None, "", "main"} else "personal"
+    if branch in {None, "", "main"}:
+        return "certified"
+    project_prefix = settings.git_catalog_project_branch_prefix.strip("/").lower()
+    if str(branch).strip().lower().startswith(f"{project_prefix}/"):
+        return "project"
+    return "personal"
 
 
 def _is_main_branch(branch: Optional[str]) -> bool:

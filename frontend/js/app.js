@@ -431,6 +431,8 @@ function navigateTo(page) {
             const _curUsername = _getCurrentUsername();
             setContributors(_curUsername ? [_curUsername] : ['']);
             onPublishKindChange();
+        } else if (page === "projectsPage") {
+            loadProjects();
         } else if (["skillsPage", "scriptsPage", "mcpServersPage", "hooksPage", "schedulersPage"].includes(page)) {
             const section = document.getElementById(page);
             if (section) loadCatalogItems(section.dataset.kind);
@@ -524,6 +526,58 @@ function renderCatalogItem(item) {
 function handleCatalogCardClick(event, itemId) {
     if (event.target.closest('button, a')) return;
     showCatalogDetail(itemId);
+}
+
+// ============================================================
+// Projects (projects/<name> git branches)
+// ============================================================
+
+async function loadProjects() {
+    const grid = document.getElementById('projectsGrid');
+    const loading = document.getElementById('projectsLoading');
+    const emptyState = document.getElementById('projectsEmptyState');
+    if (!grid) return;
+    grid.innerHTML = '';
+    if (emptyState) emptyState.style.display = 'none';
+    if (loading) loading.style.display = 'flex';
+
+    try {
+        const data = await api.get('/catalog/projects');
+        const projects = data.items || [];
+        if (!projects.length) {
+            if (emptyState) emptyState.style.display = 'block';
+            return;
+        }
+        grid.innerHTML = projects.map(renderProjectCard).join('');
+    } catch (error) {
+        grid.innerHTML = `<p class="error-message">Failed to load projects: ${escapeHtml(error.message)}</p>`;
+    } finally {
+        if (loading) loading.style.display = 'none';
+    }
+}
+
+function renderProjectCard(project) {
+    const id = escapeHtml(project.id);
+    const name = escapeHtml(project.name || project.id);
+    const branch = escapeHtml(project.branch || '');
+    return `
+<article class="agent-card" onclick="openProjectWindow('${id}')" style="cursor:pointer;">
+    <div class="agent-card-body">
+        <div class="agent-card-top">
+            <span class="badge">📁 project</span>
+            <h3 class="agent-card-name">${name}</h3>
+            <p class="agent-card-author">${branch}</p>
+        </div>
+        <p class="agent-card-desc">Project-specific agents, skills &amp; scripts, plus reused main-branch agents.</p>
+    </div>
+    <div class="agent-card-footer">
+        <span class="agent-likes">Click to open in a new window →</span>
+    </div>
+</article>`;
+}
+
+function openProjectWindow(projectId) {
+    window.open(`/pages/project-detail.html?project=${encodeURIComponent(projectId)}`, '_blank');
 }
 
 async function toggleCatalogLikeOnCard(itemId, btn) {
@@ -722,11 +776,14 @@ function normalizeMaturityStatus(value, fallback = 'new') {
 
 function normalizeMaturityTier(value, fallback = 'personal') {
     const normalized = String(value || '').trim().toLowerCase();
-    return ['certified', 'personal'].includes(normalized) ? normalized : fallback;
+    return ['certified', 'project', 'personal'].includes(normalized) ? normalized : fallback;
 }
 
 function maturityTierShortLabel(tier) {
-    return normalizeMaturityTier(tier) === 'certified' ? 'C' : 'P';
+    const normalized = normalizeMaturityTier(tier);
+    if (normalized === 'certified') return 'C';
+    if (normalized === 'project') return '📁';
+    return 'P';
 }
 
 function renderMaturityBadges(tier, status) {
