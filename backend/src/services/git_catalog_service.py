@@ -572,7 +572,9 @@ class GitCatalogService:
         item.branch = branch_name
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
-        contributors = commit_info.get("authors") or []
+        # Dedupe case-insensitively - the same person can show up twice here if
+        # their display name was typed with different casing across commits.
+        contributors = self._dedupe_contributor_entries(commit_info.get("authors") or [])
         preview = self._read_preview(entry_path)
         # Prefer the author declared in the file's own frontmatter metadata over
         # the git commit author, since the committer may just be whoever synced
@@ -610,7 +612,10 @@ class GitCatalogService:
         needs_analysis = allow_analysis and (
             not item.description
             or not self._has_tags(item.tags)
-            or description_source == "fallback"
+            # Legacy rows synced before description_source tracking existed have no
+            # key at all here (None) - without this they'd be stuck with old garbage
+            # (e.g. a raw frontmatter "name:" line) forever, since None != "fallback".
+            or description_source in (None, "fallback")
             or (description_source in ("llm", "frontmatter") and content_changed)
         )
         if needs_analysis:
@@ -697,7 +702,11 @@ class GitCatalogService:
         if frontmatter_author:
             # Surface the metadata-declared author as the primary contributor
             # so agent cards display the actual owner, not just the last committer.
-            contributor_names = [frontmatter_author] + [n for n in contributor_names if n != frontmatter_author]
+            contributor_names = [frontmatter_author] + contributor_names
+        # Dedupe case-insensitively (keeping the first-seen casing) so the same
+        # person doesn't show up twice just because their name was typed with
+        # different capitalization in the frontmatter vs. git commit history.
+        contributor_names = self._dedupe_names_preserve_order(contributor_names)
         agent.contributors = json.dumps(contributor_names) if contributor_names else None
         agent.attached_files = json.dumps(attached_files)
         agent.source_kind = "agents"
@@ -1146,6 +1155,38 @@ class GitCatalogService:
             order.append(key)
         return [seen[k] for k in order]
 
+    def _dedupe_names_preserve_order(self, names: List[Optional[str]]) -> List[str]:
+        """De-duplicate display names case-insensitively, keeping the first
+        occurrence's casing and original order (so "Jane Doe" and "jane doe"
+        collapse into a single entry instead of showing twice)."""
+        seen: set[str] = set()
+        result: List[str] = []
+        for name in names:
+            if not name:
+                continue
+            cleaned = name.strip()
+            key = cleaned.casefold()
+            if not cleaned or key in seen:
+                continue
+            seen.add(key)
+            result.append(cleaned)
+        return result
+
+    def _dedupe_contributor_entries(self, entries: List[dict]) -> List[dict]:
+        """De-duplicate {"name", "email"} contributor dicts case-insensitively by
+        name (falling back to email when name is missing), keeping first-seen casing."""
+        seen: set[str] = set()
+        result: List[dict] = []
+        for entry in entries:
+            name = (entry.get("name") or "").strip()
+            email = (entry.get("email") or "").strip()
+            key = (name or email).casefold()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            result.append(entry)
+        return result
+
     def _run_git(self, args: List[str], cwd: Path, capture: bool = False, network: bool = False) -> str:
         env = os.environ.copy()
         env.setdefault("GIT_TERMINAL_PROMPT", "0")
@@ -1177,9 +1218,13 @@ class GitCatalogService:
 
     def _read_preview(self, path: Path) -> str:
         if path.is_dir():
-            readme = path / "README.md"
-            if readme.exists():
-                return readme.read_text(encoding="utf-8", errors="replace")
+            # Skill folders typically only have a SKILL.md (no README.md) - check
+            # both so frontmatter (author/description) is actually found instead of
+            # silently falling back to the placeholder "# {name}" text below.
+            for doc_name in ("README.md", "SKILL.md", "README.txt"):
+                doc = path / doc_name
+                if doc.exists() and doc.is_file():
+                    return doc.read_text(encoding="utf-8", errors="replace")
             return f"# {path.name}\n"
         return path.read_text(encoding="utf-8", errors="replace")
 
