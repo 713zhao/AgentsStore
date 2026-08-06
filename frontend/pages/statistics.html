@@ -146,7 +146,7 @@
         <div style="display:flex;align-items:center;gap:0.6rem">
             <div id="myUsageBody" style="flex:1 1 auto">Loading…</div>
         </div>
-        <button id="btnRefreshMyUsage" type="button" class="btn-secondary btn-refresh-usage" style="margin-top:0.5rem">🔄 Refresh</button>
+        <button id="btnRefreshMyUsage" type="button" class="btn btn-secondary btn-refresh-usage" style="margin-top:0.5rem">🔄 Refresh</button>
 
         <div class="link-card">
             <div class="link-card-info">
@@ -158,7 +158,7 @@
             </div>
             <div style="display:flex;align-items:center;gap:0.6rem">
                 <span id="linkStatusBadge" class="link-status-badge is-unknown">Status unknown</span>
-                <button id="btnGenLinkToken" type="button" class="btn-primary">Generate token</button>
+                <button id="btnGenLinkToken" type="button" class="btn btn-primary">🔑 Generate token</button>
             </div>
             <div id="linkTokenBox" class="link-token-box" style="display:none">
                 <p style="margin:0 0 0.4rem;font-size:0.85rem;color:var(--text-muted)">
@@ -168,7 +168,7 @@
                     event actually arrives under your account (there's no live signal from the extension).
                 </p>
                 <textarea id="linkTokenValue" readonly rows="3" onclick="this.select()"></textarea>
-                <button id="btnCopyLinkToken" type="button" class="btn-secondary" style="margin-top:0.4rem">📋 Copy</button>
+                <button id="btnCopyLinkToken" type="button" class="btn btn-secondary" style="margin-top:0.4rem">📋 Copy</button>
             </div>
         </div>
     </section>
@@ -256,7 +256,12 @@ async function loadMyUsage() {
     const section = document.getElementById('myUsageSection');
     const body = document.getElementById('myUsageBody');
     const badge = document.getElementById('linkStatusBadge');
+    const refreshBtn = document.getElementById('btnRefreshMyUsage');
     section.style.display = 'block';
+    if (refreshBtn) {
+        refreshBtn.disabled = true;
+        refreshBtn.textContent = '⏳ Refreshing…';
+    }
     try {
         const res = await fetch(`${API_BASE}/agent-usage/me`, {
             headers: { Authorization: `Bearer ${window.AuthService.getToken()}` },
@@ -276,12 +281,22 @@ async function loadMyUsage() {
     } catch (e) {
         console.warn('Could not load your usage stats:', e);
         body.textContent = '⚠️ Could not load your usage stats.';
+    } finally {
+        if (refreshBtn) {
+            refreshBtn.disabled = false;
+            refreshBtn.textContent = '🔄 Refresh';
+        }
     }
 }
 
 async function generateLinkToken() {
     const box = document.getElementById('linkTokenBox');
     const valueEl = document.getElementById('linkTokenValue');
+    const btn = document.getElementById('btnGenLinkToken');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '⏳ Generating…';
+    }
     try {
         const res = await fetch(`${API_BASE}/agent-usage/link-token`, {
             method: 'POST',
@@ -294,6 +309,11 @@ async function generateLinkToken() {
     } catch (e) {
         console.warn('Could not generate link token:', e);
         alert('Could not generate a link token. Please try again.');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = '🔑 Generate token';
+        }
     }
 }
 
