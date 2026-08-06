@@ -8,8 +8,8 @@ setlocal enabledelayedexpansion
 set "BASE_DIR=%~dp0"
 if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
 
-REM Auto-refresh interval in seconds (10 minutes)
-set "REFRESH_SECONDS=600"
+REM Auto-refresh interval in seconds (5 minutes)
+set "REFRESH_SECONDS=300"
 
 echo.
 echo === AgentsStore Development Servers ===
@@ -89,7 +89,7 @@ echo Frontend:  http://localhost:3000
 echo Backend:   http://localhost:8001
 echo API Docs:  http://localhost:8001/docs
 echo.
-echo Auto-refresh enabled: servers will pull latest code and restart every 10 minutes.
+echo Auto-refresh enabled: servers will pull latest code and restart every 5 minutes.
 echo Run stop-servers.bat to stop everything.
 echo ========================================
 echo.
