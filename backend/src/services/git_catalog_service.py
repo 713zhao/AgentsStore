@@ -587,6 +587,14 @@ class GitCatalogService:
         # their display name was typed with different casing across commits.
         contributors = self._dedupe_contributor_entries(commit_info.get("authors") or [])
         preview = self._read_preview(entry_path)
+        # Scheduler tasks are exported as JSON (see AAP's `exportSchedules`) with their own
+        # name/description — prefer those over the filename/raw-JSON-first-line fallbacks below.
+        scheduler_title, scheduler_description = (
+            self._scheduler_export_summary(preview) if kind == "schedulers" else (None, None)
+        )
+        if scheduler_title:
+            item.name = scheduler_title
+            item.slug = self._slug(item.name)
         # Prefer the author declared in the file's own frontmatter metadata over
         # the git commit author, since the committer may just be whoever synced
         # the branch rather than the actual owner of the agent/skill/script.
@@ -616,7 +624,7 @@ class GitCatalogService:
         # declared `description:` frontmatter field (reliable, human-written) beats
         # the crude "first non-empty line" heuristic, which often just echoes a
         # frontmatter `name:` line or other noise.
-        frontmatter_description = self._frontmatter_description(preview)
+        frontmatter_description = scheduler_description or self._frontmatter_description(preview)
         current_sha = commit_info.get("sha")
         content_changed = bool(current_sha) and current_sha != meta.get("analyzed_commit_sha")
         description_source = meta.get("description_source")
@@ -1346,6 +1354,31 @@ class GitCatalogService:
             if clean and not clean.startswith("---"):
                 return clean[:500]
         return None
+
+    def _scheduler_export_summary(self, text: str) -> tuple:
+        """Extract a (name, description) pair from an AAP scheduler-task export JSON
+        (see `panelViewProvider.ts`'s `exportSchedules`: `{aapSchedulerExport, tasks: [...]}`).
+        Returns (None, None) if `text` isn't a recognizable scheduler export, so callers
+        fall back to the usual filename/frontmatter/AI-analysis logic."""
+        try:
+            data = json.loads(text)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            return None, None
+        if not isinstance(data, dict):
+            return None, None
+        tasks = data.get("tasks")
+        if not isinstance(tasks, list) or not tasks:
+            return None, None
+        first = tasks[0] if isinstance(tasks[0], dict) else {}
+        name = str(first.get("name") or "").strip() or None
+        description = str(first.get("description") or "").strip() or None
+        if name and len(tasks) > 1:
+            other_names = [str(t.get("name") or "").strip() for t in tasks[1:] if isinstance(t, dict)]
+            other_names = [n for n in other_names if n]
+            name = f"{name} (+{len(tasks) - 1} more)"
+            if not description and other_names:
+                description = "Also includes: " + ", ".join(other_names[:5])
+        return name, description
 
     def _extract_frontmatter(self, text: str) -> dict:
         """Parse the leading `---`-delimited YAML frontmatter block, if any."""

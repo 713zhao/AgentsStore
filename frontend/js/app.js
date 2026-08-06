@@ -546,8 +546,11 @@ function renderSchedulerItem(item) {
     const organizeBtn = canOrganize
         ? `<button class="btn btn-sm btn-secondary scheduler-organize-btn" onclick="event.stopPropagation(); organizeSchedulerItem('${escapeHtml(item.id)}')">🏷️ Organize</button>`
         : '';
-    if (!projectBadge && !tagBadges && !organizeBtn) return base;
-    const tagsRow = `<div class="scheduler-card-tags-row">${projectBadge}${tagBadges}${organizeBtn}</div>`;
+    const deleteBtn = canOrganize
+        ? `<button class="btn btn-sm btn-danger scheduler-organize-btn" onclick="event.stopPropagation(); deleteSchedulerItem('${escapeHtml(item.id)}', '${escapeHtml(item.name || '')}')">🗑 Delete</button>`
+        : '';
+    if (!projectBadge && !tagBadges && !organizeBtn && !deleteBtn) return base;
+    const tagsRow = `<div class="scheduler-card-tags-row">${projectBadge}${tagBadges}${organizeBtn}${deleteBtn}</div>`;
     // Insert the tags row right after the description paragraph, inside the card body.
     return base.replace('</p>\n    </div>\n    <div class="agent-card-footer">', `</p>\n        ${tagsRow}\n    </div>\n    <div class="agent-card-footer">`);
 }
@@ -566,6 +569,33 @@ async function organizeSchedulerItem(itemId) {
         loadCatalogItems('schedulers');
     } catch (error) {
         showNotification('Could not save: ' + error.message, 'error');
+    }
+}
+
+/** Delete a scheduler task directly from its card (reuses the same owner/maintainer-gated
+ * DELETE /catalog/{id} as deleteCatalogItem, but reloads the list instead of navigating
+ * away like the detail-page version does). Uses a raw fetch (not api.delete) because the
+ * endpoint returns 204 No Content — api.delete()'s generic request() always calls
+ * response.json(), which throws on an empty body. */
+async function deleteSchedulerItem(itemId, itemName) {
+    if (!confirm(`Delete "${itemName || 'this scheduler task'}"? This removes it from git and cannot be undone.`)) {
+        return;
+    }
+    try {
+        const token = localStorage.getItem('auth_token') || sessionStorage.getItem('auth_token');
+        const res = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
+            method: 'DELETE',
+            headers: { 'Authorization': `Bearer ${token}` },
+        });
+        if (!res.ok) {
+            let detail = `HTTP ${res.status}`;
+            try { detail = (await res.json()).detail || detail; } catch (_) { /* ignore */ }
+            throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
+        }
+        showNotification(`Deleted "${itemName || 'item'}".`, 'success');
+        loadCatalogItems('schedulers');
+    } catch (error) {
+        showNotification('Could not delete: ' + error.message, 'error');
     }
 }
 
