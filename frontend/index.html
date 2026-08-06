@@ -528,13 +528,13 @@
 <div id="catalogInstallConfirmModal" class="modal" style="display:none" onclick="if(event.target===this) closeCatalogInstallConfirmModal()">
     <div class="modal-content modal-content-lg">
         <button class="close" onclick="closeCatalogInstallConfirmModal()">&times;</button>
-        <h2 style="margin-top:0">� Install</h2>
-        <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
-            <strong id="catalogInstallConfirmName"></strong>
+        <p style="margin-top:0">
+            <strong id="catalogInstallConfirmName" class="install-confirm-title"></strong>
             <span class="badge version-badge" id="catalogInstallConfirmVersion"></span>
         </p>
         <p id="catalogInstallConfirmDescription" class="install-confirm-description"></p>
-        <div id="catalogInstallConfirmBody" class="detail-manual"
+        <button type="button" class="btn btn-sm btn-secondary install-confirm-toggle" id="catalogInstallConfirmToggle" onclick="toggleCatalogInstallConfirmBody()">▶ View details</button>
+        <div id="catalogInstallConfirmBody" class="detail-manual" hidden
              style="max-height:340px;overflow-y:auto;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:12px;margin-top:8px"></div>
 
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
@@ -554,6 +554,16 @@
             <div class="form-group">
                 <label for="catalogEditName">Name</label>
                 <input type="text" id="catalogEditName" class="form-control" required maxlength="255">
+            </div>
+            <div class="form-group" id="catalogEditProjectGroup" style="display:none">
+                <label for="catalogEditProject">Project</label>
+                <input type="text" id="catalogEditProject" class="form-control" maxlength="255" placeholder="e.g. Release 1.0 (leave blank for none)" list="catalogEditProjectDatalist">
+                <datalist id="catalogEditProjectDatalist"></datalist>
+            </div>
+            <div class="form-group" id="catalogEditTagsGroup" style="display:none">
+                <label for="catalogEditTags">Category / Tags</label>
+                <input type="text" id="catalogEditTags" class="form-control" maxlength="500" placeholder="Comma-separated, e.g. build, nightly, ci" list="catalogEditTagsDatalist">
+                <datalist id="catalogEditTagsDatalist"></datalist>
             </div>
             <div class="form-group" id="catalogEditCategoryGroup">
                 <label for="catalogEditCategory">Category</label>
@@ -577,6 +587,10 @@
                     <span>Description</span>
                     <button type="button" id="catalogEditAiBtn" class="btn btn-sm btn-secondary" onclick="aiGenerateDescription(false)">🤖 AI Gen</button>
                 </label>
+                <div class="desc-format-toolbar">
+                    <button type="button" class="btn btn-sm btn-secondary" title="Bold" onclick="formatDescriptionField('catalogEditDescription', 'bold')"><strong>B</strong></button>
+                    <button type="button" class="btn btn-sm btn-secondary" title="Bullet list" onclick="formatDescriptionField('catalogEditDescription', 'bullet')">• List</button>
+                </div>
                 <textarea id="catalogEditDescription" class="form-control" rows="3" maxlength="2000"></textarea>
             </div>
             <div class="form-group">
@@ -586,37 +600,6 @@
             <div class="form-group" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
                 <button type="button" class="btn btn-secondary" onclick="closeCatalogEditModal()">Cancel</button>
                 <button type="submit" id="catalogEditSaveBtn" class="btn btn-primary">Save to branch</button>
-            </div>
-        </form>
-    </div>
-</div>
-
-<!-- Organize Scheduler Task (owner-editable: name, description, project, category tags) -->
-<div id="schedulerOrganizeModal" class="modal" style="display:none">
-    <div class="modal-content">
-        <button class="close" onclick="closeSchedulerOrganizeModal()">&times;</button>
-        <h2>Organize Scheduler Task</h2>
-        <form id="schedulerOrganizeForm" onsubmit="submitSchedulerOrganize(event)">
-            <div class="form-group">
-                <label for="schedulerOrganizeName">Name</label>
-                <input type="text" id="schedulerOrganizeName" class="form-control" required maxlength="255">
-            </div>
-            <div class="form-group">
-                <label for="schedulerOrganizeDescription">Description</label>
-                <textarea id="schedulerOrganizeDescription" class="form-control" rows="3" maxlength="2000"></textarea>
-            </div>
-            <div class="form-group">
-                <label for="schedulerOrganizeProject">Project</label>
-                <input type="text" id="schedulerOrganizeProject" class="form-control" maxlength="255" placeholder="e.g. Release 1.0 (leave blank for none)" list="schedulerProjectDatalist">
-                <datalist id="schedulerProjectDatalist"></datalist>
-            </div>
-            <div class="form-group">
-                <label for="schedulerOrganizeTags">Categories / Tags</label>
-                <input type="text" id="schedulerOrganizeTags" class="form-control" maxlength="500" placeholder="Comma-separated, e.g. build, nightly, ci">
-            </div>
-            <div class="form-group" style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
-                <button type="button" class="btn btn-secondary" onclick="closeSchedulerOrganizeModal()">Cancel</button>
-                <button type="submit" id="schedulerOrganizeSaveBtn" class="btn btn-primary">Save</button>
             </div>
         </form>
     </div>

@@ -503,7 +503,6 @@ async function loadCatalogItems(kind) {
 
 let _schedulerItemsRaw = [];
 let _selectedSchedulerProject = '';
-let _schedulerProjectsList = [];
 
 function onSchedulerProjectFilterChange(project) {
     _selectedSchedulerProject = project;
@@ -529,7 +528,6 @@ async function loadSchedulerProjectsFilter() {
     try {
         const data = await api.get('/catalog/schedulers/task-projects');
         const projects = data.projects || [];
-        _schedulerProjectsList = projects;
         const current = select.value;
         select.innerHTML = '<option value="">All Projects</option>' +
             projects.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
@@ -542,62 +540,13 @@ async function loadSchedulerProjectsFilter() {
 
 function renderSchedulerItem(item) {
     const base = renderCatalogItem(item);
-    const canOrganize = canEditCatalogItem(item);
     const projectBadge = item.project ? `<span class="scheduler-project-badge">📁 ${escapeHtml(item.project)}</span>` : '';
     const tagBadges = (item.tags || []).map((t) => `<span class="scheduler-tag-badge">${escapeHtml(t)}</span>`).join('');
-    const organizeBtn = canOrganize
-        ? `<button class="btn btn-sm btn-secondary scheduler-organize-btn" onclick="event.stopPropagation(); organizeSchedulerItem('${escapeHtml(item.id)}')">🏷️ Organize</button>`
-        : '';
-    if (!projectBadge && !tagBadges && !organizeBtn) return base;
-    const tagsRow = `<div class="scheduler-card-tags-row">${projectBadge}${tagBadges}${organizeBtn}</div>`;
+    if (!projectBadge && !tagBadges) return base;
+    const tagsRow = `<div class="scheduler-card-tags-row">${projectBadge}${tagBadges}</div>`;
     // Insert the tags row right after the description paragraph, inside the card body.
     return base.replace('</p>\n    </div>\n    <div class="agent-card-footer">', `</p>\n        ${tagsRow}\n    </div>\n    <div class="agent-card-footer">`);
 }
-let _organizingSchedulerId = null;
-
-/** Opens the Organize modal, pre-filled with the item's current name/description/project/tags,
- * and refreshes the project datalist so existing project names are suggested. */
-function organizeSchedulerItem(itemId) {
-    const item = _schedulerItemsRaw.find((i) => String(i.id) === String(itemId));
-    if (!item) return;
-    _organizingSchedulerId = itemId;
-    document.getElementById('schedulerOrganizeName').value = item.name || '';
-    document.getElementById('schedulerOrganizeDescription').value = item.description || '';
-    document.getElementById('schedulerOrganizeProject').value = item.project || '';
-    document.getElementById('schedulerOrganizeTags').value = (item.tags || []).join(', ');
-    const datalist = document.getElementById('schedulerProjectDatalist');
-    if (datalist) {
-        datalist.innerHTML = (_schedulerProjectsList || []).map((p) => `<option value="${escapeHtml(p)}">`).join('');
-    }
-    document.getElementById('schedulerOrganizeModal').style.display = 'flex';
-}
-
-function closeSchedulerOrganizeModal() {
-    document.getElementById('schedulerOrganizeModal').style.display = 'none';
-    _organizingSchedulerId = null;
-}
-
-async function submitSchedulerOrganize(evt) {
-    if (evt && evt.preventDefault) evt.preventDefault();
-    if (!_organizingSchedulerId) return;
-    const name = document.getElementById('schedulerOrganizeName').value.trim();
-    const description = document.getElementById('schedulerOrganizeDescription').value.trim();
-    const project = document.getElementById('schedulerOrganizeProject').value.trim();
-    const tags = document.getElementById('schedulerOrganizeTags').value.split(',').map((t) => t.trim()).filter(Boolean);
-    const saveBtn = document.getElementById('schedulerOrganizeSaveBtn');
-    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
-    try {
-        await api.put(`/catalog/${encodeURIComponent(_organizingSchedulerId)}`, { name, description, project, tags });
-        showNotification('Scheduler task saved.', 'success');
-        closeSchedulerOrganizeModal();
-        loadCatalogItems('schedulers');
-    } catch (error) {
-        showNotification('Could not save: ' + error.message, 'error');
-    } finally {
-        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
-    }
-}
-
 function renderCatalogItem(item) {
     const author = item.author_name || item.author_email || 'Unknown author';
     const likes = Number(item.like_count) || 0;
@@ -750,10 +699,12 @@ async function openCatalogInstallConfirm(itemId, itemName) {
     const versionEl = document.getElementById('catalogInstallConfirmVersion');
     const descEl = document.getElementById('catalogInstallConfirmDescription');
     const bodyEl = document.getElementById('catalogInstallConfirmBody');
+    const toggleBtn = document.getElementById('catalogInstallConfirmToggle');
     if (nameEl) nameEl.textContent = itemName || 'this item';
     if (versionEl) versionEl.textContent = '';
-    if (descEl) descEl.textContent = '';
-    if (bodyEl) bodyEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading instructions…</p></div>';
+    if (descEl) descEl.innerHTML = '';
+    if (bodyEl) { bodyEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading instructions…</p></div>'; bodyEl.hidden = true; }
+    if (toggleBtn) toggleBtn.textContent = '▶ View details';
     modal.style.display = 'flex';
 
     try {
@@ -761,7 +712,7 @@ async function openCatalogInstallConfirm(itemId, itemName) {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const item = await r.json();
         if (versionEl) versionEl.textContent = item.version || 'v01.01.01';
-        if (descEl) descEl.textContent = item.description || 'No description available yet.';
+        if (descEl) descEl.innerHTML = _renderMarkdownInSpa(item.description || 'No description available yet.');
         if (bodyEl) {
             bodyEl.innerHTML = item.content
                 ? _renderMarkdownInSpa(item.content)
@@ -770,6 +721,14 @@ async function openCatalogInstallConfirm(itemId, itemName) {
     } catch (err) {
         if (bodyEl) bodyEl.innerHTML = '<p class="error-message">Failed to load instructions: ' + escapeHtml(err.message) + '</p>';
     }
+}
+
+function toggleCatalogInstallConfirmBody() {
+    const bodyEl = document.getElementById('catalogInstallConfirmBody');
+    const toggleBtn = document.getElementById('catalogInstallConfirmToggle');
+    if (!bodyEl || !toggleBtn) return;
+    bodyEl.hidden = !bodyEl.hidden;
+    toggleBtn.textContent = bodyEl.hidden ? '▶ View details' : '▼ Hide details';
 }
 
 function closeCatalogInstallConfirmModal() {
@@ -1337,6 +1296,7 @@ function _showCatalogEditModal(item) {
     // Scheduler tasks: the owner may edit name/description themselves (mirrors the backend's
     // own `can_edit_name_description` in catalog.py) — content/category/authors stay admin-only.
     const canEditNameDescription = adminMode || item.kind === 'schedulers';
+    const isScheduler = item.kind === 'schedulers';
     document.getElementById('catalogEditName').value = item.name || '';
     document.getElementById('catalogEditDescription').value = item.description || '';
     document.getElementById('catalogEditContent').value = item.content || '';
@@ -1356,16 +1316,56 @@ function _showCatalogEditModal(item) {
         const el = document.getElementById(id);
         if (el) el.disabled = !adminMode;
     });
-    // Schedulers have their own freeform, owner-editable "Categories / Tags" (the
-    // "🏷️ Organize" button) — hide this single admin-only Category field there entirely,
-    // instead of just greying it out, so it isn't confused for the same feature.
+    // Schedulers have their own freeform, owner-editable Project + Category/Tags rows —
+    // hide the single admin-only Category field there entirely (not the same feature).
     const categoryGroup = document.getElementById('catalogEditCategoryGroup');
-    if (categoryGroup) categoryGroup.style.display = (item.kind === 'schedulers' && !adminMode) ? 'none' : '';
+    if (categoryGroup) categoryGroup.style.display = (isScheduler && !adminMode) ? 'none' : '';
+
+    const projectGroup = document.getElementById('catalogEditProjectGroup');
+    const tagsGroup = document.getElementById('catalogEditTagsGroup');
+    if (projectGroup) projectGroup.style.display = isScheduler ? '' : 'none';
+    if (tagsGroup) tagsGroup.style.display = isScheduler ? '' : 'none';
+    if (isScheduler) {
+        const projectEl = document.getElementById('catalogEditProject');
+        const tagsEl = document.getElementById('catalogEditTags');
+        if (projectEl) projectEl.value = item.project || '';
+        if (tagsEl) tagsEl.value = (item.tags || []).join(', ');
+        Promise.all([
+            api.get('/catalog/schedulers/task-projects').catch(() => ({ projects: [] })),
+            api.get('/catalog/schedulers/task-tags').catch(() => ({ tags: [] })),
+        ]).then(([projectData, tagData]) => {
+            const projectDatalist = document.getElementById('catalogEditProjectDatalist');
+            if (projectDatalist) projectDatalist.innerHTML = (projectData.projects || []).map((p) => `<option value="${escapeHtml(p)}">`).join('');
+            const tagsDatalist = document.getElementById('catalogEditTagsDatalist');
+            if (tagsDatalist) tagsDatalist.innerHTML = (tagData.tags || []).map((t) => `<option value="${escapeHtml(t)}">`).join('');
+        });
+    }
+
     const aiBtn = document.getElementById('catalogEditAiBtn');
     if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
     const saveBtn = document.getElementById('catalogEditSaveBtn');
     if (saveBtn) saveBtn.textContent = adminMode ? 'Save to branch' : (canEditNameDescription ? 'Save' : 'Save status');
     modal.style.display = 'flex';
+}
+
+/** Insert simple Jira-style formatting (bold / bullet list) into a description textarea at
+ * the cursor, or wrapped around the current selection. Deliberately minimal — no WYSIWYG. */
+function formatDescriptionField(textareaId, kind) {
+    const el = document.getElementById(textareaId);
+    if (!el) return;
+    const start = el.selectionStart, end = el.selectionEnd;
+    const selected = el.value.slice(start, end);
+    let insertion;
+    if (kind === 'bold') {
+        insertion = `**${selected || 'bold text'}**`;
+    } else {
+        const lines = (selected || 'list item').split('\n');
+        insertion = lines.map((line) => (line.startsWith('- ') ? line : `- ${line}`)).join('\n');
+    }
+    el.value = el.value.slice(0, start) + insertion + el.value.slice(end);
+    el.focus();
+    el.selectionStart = start;
+    el.selectionEnd = start + insertion.length;
 }
 
 /** Convert a contributors array (strings or {name}) into a comma-separated string. */
@@ -1396,6 +1396,13 @@ async function submitCatalogEdit(evt) {
     const authorsRaw = (document.getElementById('catalogEditAuthors') || {}).value || '';
     const maturityStatus = (document.getElementById('catalogEditMaturityStatus') || {}).value || 'new';
     const contributors = authorsRaw.split(',').map(s => s.trim()).filter(Boolean);
+    const payload = { name, description, content, category: category.trim(), contributors, maturity_status: maturityStatus };
+    // Project/tags only apply to (and are only shown for) scheduler tasks — omit them
+    // entirely for other kinds so an empty hidden field can't wipe out existing tags.
+    if (_editingCatalogItem.kind === 'schedulers') {
+        payload.project = (document.getElementById('catalogEditProject') || {}).value?.trim() || '';
+        payload.tags = ((document.getElementById('catalogEditTags') || {}).value || '').split(',').map(s => s.trim()).filter(Boolean);
+    }
     const saveBtn = document.getElementById('catalogEditSaveBtn');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
     try {
@@ -1403,7 +1410,7 @@ async function submitCatalogEdit(evt) {
         const r = await fetch(`${API_BASE_URL}/catalog/${encodeURIComponent(itemId)}`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-            body: JSON.stringify({ name, description, content, category: category.trim(), contributors, maturity_status: maturityStatus }),
+            body: JSON.stringify(payload),
         });
         if (!r.ok) {
             let msg = 'Save failed.';

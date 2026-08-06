@@ -1486,6 +1486,29 @@ class GitCatalogService:
                 projects_by_key.setdefault(project.lower(), project)
         return sorted(projects_by_key.values(), key=str.lower)
 
+    async def list_task_tags(self, kind: str) -> List[str]:
+        """Distinct freeform category tags (the `CatalogItem.tags` column) currently used
+        across active items of this kind — lets the Edit form suggest previously-used tags
+        instead of the user retyping the same ones from scratch every time."""
+        result = await self.db.execute(
+            select(CatalogItem.tags).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+        )
+        tags_by_key: dict = {}
+        for (raw_tags,) in result.all():
+            if not raw_tags:
+                continue
+            try:
+                tags = json.loads(raw_tags)
+            except (json.JSONDecodeError, ValueError, TypeError):
+                continue
+            if not isinstance(tags, list):
+                continue
+            for tag in tags:
+                tag = str(tag).strip() if tag else ""
+                if tag:
+                    tags_by_key.setdefault(tag.lower(), tag)
+        return sorted(tags_by_key.values(), key=str.lower)
+
     def _normalize_maturity_status(self, value: Optional[str]) -> str:
         candidate = str(value or "").strip().lower()
         return candidate if candidate in {"new", "trial", "ready"} else "new"

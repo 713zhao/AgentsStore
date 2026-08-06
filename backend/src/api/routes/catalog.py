@@ -190,6 +190,16 @@ async def list_catalog_task_projects(kind: str, db: AsyncSession = Depends(get_d
     return {"projects": await svc.list_task_projects(kind)}
 
 
+@router.get("/{kind}/task-tags")
+async def list_catalog_task_tags(kind: str, db: AsyncSession = Depends(get_db)):
+    """Distinct freeform category tags currently used across items of this kind (e.g. for the
+    Edit form's Category suggestions)."""
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    svc = GitCatalogService(db)
+    return {"tags": await svc.list_task_tags(kind)}
+
+
 
 @router.post("/sync", status_code=status.HTTP_200_OK)
 async def sync_catalog(db: AsyncSession = Depends(get_db)):

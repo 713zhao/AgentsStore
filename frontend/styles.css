@@ -1305,6 +1305,23 @@ body {
     line-height: 1.6;
     font-size: 0.95rem;
 }
+.install-confirm-description p { margin-bottom: 0.5rem; }
+.install-confirm-description ul { padding-left: 1.25rem; margin-bottom: 0.5rem; }
+
+.install-confirm-title {
+    font-size: 1.15rem;
+}
+
+.install-confirm-toggle {
+    margin-top: 0.75rem;
+}
+
+.desc-format-toolbar {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+.desc-format-toolbar .btn { padding: 0.2rem 0.55rem; font-size: 0.8rem; }
 
 .version-table {
     width: 100%;
