@@ -50,6 +50,8 @@
             border-bottom: 1px solid var(--border, #e2e8f0);
         }
         .stats-table th { font-weight: 600; }
+        .stats-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+        .stats-table th.sortable:hover { color: var(--accent, #4a90d9); }
         .stats-table a { color: var(--primary, #4a90d9); text-decoration: underline; }
         .stats-back-link { font-size: 0.9rem; }
 
@@ -220,20 +222,71 @@ function formatDuration(totalSeconds) {
     return `${s}s`;
 }
 
-function renderUsageTable(agents) {
+const USAGE_SORT_GETTERS = {
+    agent_name: (a) => a.agent_name.toLowerCase(),
+    total_seconds: (a) => a.total_seconds,
+    session_count: (a) => a.session_count,
+    user_count: (a) => a.user_count,
+};
+const USAGE_SORT_COLUMNS = [
+    ['agent_name', 'Agent'],
+    ['total_seconds', 'Total time'],
+    ['session_count', 'Sessions'],
+    ['user_count', 'Users'],
+];
+const _usageRawData = { usage: [], myUsage: [] };
+const _usageSortState = {
+    usage: { key: 'total_seconds', dir: 'desc' },
+    myUsage: { key: 'total_seconds', dir: 'desc' },
+};
+
+function renderUsageTable(tableKey, agents) {
+    _usageRawData[tableKey] = agents;
+    return renderSortedUsageTable(tableKey);
+}
+
+function renderSortedUsageTable(tableKey) {
+    const agents = _usageRawData[tableKey] || [];
     if (!agents.length) return 'No agent usage recorded yet.';
-    const rows = agents.map(a => `
+    const state = _usageSortState[tableKey];
+    const getter = USAGE_SORT_GETTERS[state.key];
+    const sorted = [...agents].sort((a, b) => {
+        const av = getter(a), bv = getter(b);
+        return av < bv ? -1 : av > bv ? 1 : 0;
+    });
+    if (state.dir === 'desc') sorted.reverse();
+    const rows = sorted.map(a => `
         <tr>
             <td>${a.agent_name}</td>
             <td>${formatDuration(a.total_seconds)}</td>
             <td>${a.session_count}</td>
             <td>${a.user_count}</td>
         </tr>`).join('');
+    const headers = USAGE_SORT_COLUMNS.map(([key, label]) => {
+        const arrow = state.key === key ? (state.dir === 'asc' ? ' \u25b2' : ' \u25bc') : '';
+        return `<th class="sortable" data-sort="${key}">${label}${arrow}</th>`;
+    }).join('');
     return `
-        <table class="stats-table">
-            <thead><tr><th>Agent</th><th>Total time</th><th>Sessions</th><th>Users</th></tr></thead>
+        <table class="stats-table" data-table-key="${tableKey}">
+            <thead><tr>${headers}</tr></thead>
             <tbody>${rows}</tbody>
         </table>`;
+}
+
+function wireUsageSortHandlers(bodyId, tableKey) {
+    document.querySelectorAll(`#${bodyId} th.sortable`).forEach((th) => {
+        th.addEventListener('click', () => {
+            const state = _usageSortState[tableKey];
+            if (state.key === th.dataset.sort) {
+                state.dir = state.dir === 'asc' ? 'desc' : 'asc';
+            } else {
+                state.key = th.dataset.sort;
+                state.dir = th.dataset.sort === 'agent_name' ? 'asc' : 'desc';
+            }
+            document.getElementById(bodyId).innerHTML = renderSortedUsageTable(tableKey);
+            wireUsageSortHandlers(bodyId, tableKey);
+        });
+    });
 }
 
 async function loadLatestPublishedVersion() {
@@ -291,7 +344,8 @@ async function loadAgentUsageSummary() {
         const data = await res.json();
         document.getElementById('totalUsageTimeValue').textContent = formatDuration(data.total_seconds);
         document.getElementById('totalUsageSessionsValue').textContent = data.total_sessions ?? 0;
-        body.innerHTML = renderUsageTable(data.agents || []);
+        body.innerHTML = renderUsageTable('usage', data.agents || []);
+        wireUsageSortHandlers('usageBody', 'usage');
     } catch (e) {
         console.warn('Could not load agent usage stats:', e);
         body.textContent = '⚠️ Could not load agent usage stats.';
@@ -331,7 +385,8 @@ async function loadMyUsage() {
         const data = await res.json();
         const agents = data.agents || [];
         if (agents.length) {
-            body.innerHTML = renderUsageTable(agents);
+            body.innerHTML = renderUsageTable('myUsage', agents);
+            wireUsageSortHandlers('myUsageBody', 'myUsage');
             badge.textContent = '✅ Linked';
             badge.className = 'link-status-badge is-linked';
         } else {
