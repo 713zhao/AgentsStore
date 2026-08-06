@@ -4,16 +4,19 @@ Agent usage stats — records how long/how many credits a custom chat agent
 at the end of each chat session:
 
   POST /api/agent-usage             - record one usage session
-  GET  /api/agent-usage/summary     - public per-agent totals (everyone, summed)
-  GET  /api/agent-usage/me          - the calling (authenticated) user's own per-agent totals
+  GET  /api/agent-usage/summary     - public per-agent totals (everyone, summed); optional
+                                       ?period=daily|monthly|yearly scopes to today/this
+                                       month/this year (UTC), omitted = all-time
+  GET  /api/agent-usage/me          - the calling (authenticated) user's own per-agent totals;
+                                       also accepts ?period=daily|monthly|yearly
   POST /api/agent-usage/link-token  - mint a long-lived token to paste into AAP, so future
                                        usage reports get attributed to the calling account
 """
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,6 +50,22 @@ def _require_user_id(request: Request) -> uuid.UUID:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return user_id
+
+
+def _period_since(period: Optional[str]) -> Optional[datetime]:
+    """Maps a 'daily'/'monthly'/'yearly' report period to its UTC start-of-window
+    cutoff (start of today/this month/this year). None (or any other value,
+    e.g. 'all') means no cutoff — the existing all-time behavior."""
+    if not period:
+        return None
+    now = datetime.now(timezone.utc)
+    if period == "daily":
+        return now.replace(hour=0, minute=0, second=0, microsecond=0)
+    if period == "monthly":
+        return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if period == "yearly":
+        return now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+    return None
 
 
 class RecordAgentUsageRequest(BaseModel):
@@ -86,7 +105,9 @@ async def record_agent_usage(
     return {"recorded": True}
 
 
-async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[AgentUsageTotals]:
+async def _aggregate(
+    db: AsyncSession, user_id: Optional[uuid.UUID], since: Optional[datetime] = None
+) -> list[AgentUsageTotals]:
     query = select(
         AgentUsageEvent.agent_name,
         func.sum(AgentUsageEvent.duration_seconds).label("total_seconds"),
@@ -98,6 +119,8 @@ async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[Age
     ).group_by(AgentUsageEvent.agent_name)
     if user_id is not None:
         query = query.where(AgentUsageEvent.user_id == user_id)
+    if since is not None:
+        query = query.where(AgentUsageEvent.created_at >= since)
     result = await db.execute(query.order_by(func.sum(AgentUsageEvent.duration_seconds).desc()))
     return [
         AgentUsageTotals(
@@ -112,27 +135,37 @@ async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[Age
 
 
 @router.get("/summary")
-async def get_agent_usage_summary(db: AsyncSession = Depends(get_db)):
-    """Public: per-agent totals summed across every user (anonymous + linked accounts alike)."""
+async def get_agent_usage_summary(
+    db: AsyncSession = Depends(get_db),
+    period: Optional[str] = Query(None, pattern="^(daily|monthly|yearly)$"),
+):
+    """Public: per-agent totals summed across every user (anonymous + linked accounts alike).
+    Optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
+    (UTC); omitted means all-time, unchanged from before."""
     if db is None:
-        return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0}
-    agents = await _aggregate(db, user_id=None)
+        return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period}
+    agents = await _aggregate(db, user_id=None, since=_period_since(period))
     return {
         "agents": [a.model_dump() for a in agents],
         "total_seconds": sum(a.total_seconds for a in agents),
         "total_credits": sum(a.total_credits for a in agents),
         "total_sessions": sum(a.session_count for a in agents),
+        "period": period,
     }
 
 
 @router.get("/me")
-async def get_my_agent_usage(request: Request, db: AsyncSession = Depends(get_db)):
+async def get_my_agent_usage(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    period: Optional[str] = Query(None, pattern="^(daily|monthly|yearly)$"),
+):
     """Requires authentication. Returns only the calling user's own per-agent usage — never shown to other users."""
     user_id = _require_user_id(request)
     if db is None:
-        return {"agents": []}
-    agents = await _aggregate(db, user_id=user_id)
-    return {"agents": [a.model_dump() for a in agents]}
+        return {"agents": [], "period": period}
+    agents = await _aggregate(db, user_id=user_id, since=_period_since(period))
+    return {"agents": [a.model_dump() for a in agents], "period": period}
 
 
 class LinkTokenResponse(BaseModel):
