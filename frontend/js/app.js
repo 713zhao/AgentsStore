@@ -1345,6 +1345,9 @@ function _showCatalogEditModal(item) {
     const modal = document.getElementById('catalogEditModal');
     if (!modal) { showNotification('Editor UI is unavailable.', 'error'); return; }
     const adminMode = isAdminUser();
+    // Scheduler tasks: the owner may edit name/description themselves (mirrors the backend's
+    // own `can_edit_name_description` in catalog.py) — content/category/authors stay admin-only.
+    const canEditNameDescription = adminMode || item.kind === 'schedulers';
     document.getElementById('catalogEditName').value = item.name || '';
     document.getElementById('catalogEditDescription').value = item.description || '';
     document.getElementById('catalogEditContent').value = item.content || '';
@@ -1356,14 +1359,18 @@ function _showCatalogEditModal(item) {
     if (maturityEl) maturityEl.value = normalizeMaturityStatus(item.maturity_status, item.maturity_tier === 'certified' ? 'ready' : 'new');
     const meta = document.getElementById('catalogEditMeta');
     if (meta) meta.textContent = `${item.kind || 'catalog'} · ${item.branch || 'main'}${item.git_path ? ' · ' + item.git_path : ''}`;
-    ['catalogEditName', 'catalogEditDescription', 'catalogEditContent', 'catalogEditCategory', 'catalogEditAuthors'].forEach(id => {
+    ['catalogEditName', 'catalogEditDescription'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = !canEditNameDescription;
+    });
+    ['catalogEditContent', 'catalogEditCategory', 'catalogEditAuthors'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.disabled = !adminMode;
     });
     const aiBtn = document.getElementById('catalogEditAiBtn');
     if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
     const saveBtn = document.getElementById('catalogEditSaveBtn');
-    if (saveBtn) saveBtn.textContent = adminMode ? 'Save to branch' : 'Save status';
+    if (saveBtn) saveBtn.textContent = adminMode ? 'Save to branch' : (canEditNameDescription ? 'Save' : 'Save status');
     modal.style.display = 'flex';
 }
 
@@ -1382,7 +1389,8 @@ function closeCatalogEditModal() {
     _editingCatalogItem = null;
 }
 
-/** Save admin edits: PUT /catalog/{id}, which commits content to the main branch. */
+/** Save catalog edits: PUT /catalog/{id} (admin-only fields vs. owner-editable name/description
+ * for schedulers are enforced server-side; disabled fields here just submit their unchanged value). */
 async function submitCatalogEdit(evt) {
     if (evt && evt.preventDefault) evt.preventDefault();
     if (!_editingCatalogItem) return;
