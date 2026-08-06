@@ -118,7 +118,12 @@ async def record_extension_download(body: RecordDownloadRequest):
 async def get_extension_downloads():
     """
     Returns download counts (and last-downloaded timestamp) per AAP extension
-    version, plus the total number of downloads across all versions.
+    version, plus the total number of downloads across all versions. The
+    current latest VERSION is always included (as a 0-count entry if nobody
+    has downloaded it yet) so it doesn't just silently disappear from the
+    table until its first real download.
     """
     async with _downloads_lock:
-        return _stats_from(_load_downloads())
+        stats = _stats_from(_load_downloads())
+        stats["versions"].setdefault(VERSION, {"count": 0, "last_downloaded": None})
+        return stats

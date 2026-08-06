@@ -22,7 +22,7 @@ from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
-from ...models import AgentUsageEvent
+from ...models import AgentUsageEvent, CatalogItem
 from ...security.jwt_handler import create_access_token, decode_access_token
 
 router = APIRouter()
@@ -134,6 +134,16 @@ async def _aggregate(
     ]
 
 
+async def _known_agent_names(db: AsyncSession) -> list[str]:
+    """Every agent currently published in the store's catalog (the same set shown on the
+    Discover > Agents tab) — used so a published agent nobody has used yet still shows up
+    in the usage table as a 0 row instead of just being absent."""
+    result = await db.execute(
+        select(CatalogItem.name).where(CatalogItem.kind == "agents", CatalogItem.is_active == True)  # noqa: E712
+    )
+    return [row[0] for row in result.all()]
+
+
 @router.get("/summary")
 async def get_agent_usage_summary(
     db: AsyncSession = Depends(get_db),
@@ -141,10 +151,16 @@ async def get_agent_usage_summary(
 ):
     """Public: per-agent totals summed across every user (anonymous + linked accounts alike).
     Optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
-    (UTC); omitted means all-time, unchanged from before."""
+    (UTC); omitted means all-time, unchanged from before. Published agents with no usage yet
+    still appear as a 0 row (see `_known_agent_names`)."""
     if db is None:
         return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period}
     agents = await _aggregate(db, user_id=None, since=_period_since(period))
+    seen = {a.agent_name for a in agents}
+    for name in await _known_agent_names(db):
+        if name not in seen:
+            agents.append(AgentUsageTotals(agent_name=name, total_seconds=0, total_credits=0, session_count=0, user_count=0))
+            seen.add(name)
     return {
         "agents": [a.model_dump() for a in agents],
         "total_seconds": sum(a.total_seconds for a in agents),
