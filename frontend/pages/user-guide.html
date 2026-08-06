@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>User Manual — UX AI Store</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .guide-page-container {
+            max-width: 780px;
+            margin: 3rem auto;
+            padding: 0 1.5rem;
+        }
+        .guide-back-link { font-size: 0.9rem; }
+        .guide-body h1 { margin-top: 1.5rem; }
+        .guide-body h2 { margin-top: 2rem; border-bottom: 1px solid var(--border, #e2e8f0); padding-bottom: 0.3rem; }
+        .guide-body h3 { margin-top: 1.5rem; }
+        .guide-body pre { background: var(--surface, #f8fafc); border: 1px solid var(--border, #e2e8f0); border-radius: 8px; padding: 0.75rem 1rem; overflow-x: auto; }
+        .guide-body code { font-family: monospace; background: var(--surface, #f8fafc); padding: 0.1rem 0.3rem; border-radius: 4px; }
+        .guide-body pre code { background: none; padding: 0; }
+        .guide-body table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+        .guide-body th, .guide-body td { text-align: left; padding: 0.5rem 0.8rem; border: 1px solid var(--border, #e2e8f0); }
+    </style>
+</head>
+<body>
+<div class="guide-page-container">
+    <p class="guide-back-link"><a href="/index.html">&larr; Back to store</a></p>
+    <div id="guideBody" class="guide-body">Loading…</div>
+</div>
+
+<script>
+function renderMarkdown(md) {
+    const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const inline = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
+    const lines = md.split('\n');
+    const out = [];
+    let inCode = false, inList = false, tableRows = null;
+    const flushTable = () => {
+        if (!tableRows) return;
+        const [header, ...body] = tableRows;
+        out.push('<table><thead><tr>' + header.map((c) => `<th>${inline(c)}</th>`).join('') + '</tr></thead><tbody>');
+        for (const row of body) out.push('<tr>' + row.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>');
+        out.push('</tbody></table>');
+        tableRows = null;
+    };
+    for (const line of lines) {
+        if (line.startsWith('```')) {
+            if (inList) { out.push('</ul>'); inList = false; }
+            inCode ? out.push('</code></pre>') : out.push('<pre><code>');
+            inCode = !inCode;
+            continue;
+        }
+        if (inCode) { out.push(esc(line)); continue; }
+        if (/^\|.+\|$/.test(line.trim())) {
+            const cells = line.trim().slice(1, -1).split('|').map((c) => c.trim());
+            if (cells.every((c) => /^-+$/.test(c))) continue; // header separator row
+            tableRows = tableRows || [];
+            tableRows.push(cells);
+            continue;
+        }
+        flushTable();
+        if (line.trim() === '---') { out.push('<hr>'); continue; }
+        if (line.startsWith('> ')) { out.push(`<blockquote>${inline(line.slice(2))}</blockquote>`); continue; }
+        if (line.startsWith('### ')) { if (inList) { out.push('</ul>'); inList = false; } out.push(`<h3>${inline(line.slice(4))}</h3>`); continue; }
+        if (line.startsWith('## ')) { if (inList) { out.push('</ul>'); inList = false; } out.push(`<h2>${inline(line.slice(3))}</h2>`); continue; }
+        if (line.startsWith('# ')) { if (inList) { out.push('</ul>'); inList = false; } out.push(`<h1>${inline(line.slice(2))}</h1>`); continue; }
+        if (/^\d+\.\s/.test(line) || line.startsWith('- ') || line.startsWith('* ')) {
+            if (!inList) { out.push('<ul>'); inList = true; }
+            const text = line.replace(/^\d+\.\s/, '').replace(/^[-*]\s/, '');
+            out.push(`<li>${inline(text)}</li>`);
+            continue;
+        }
+        if (inList) { out.push('</ul>'); inList = false; }
+        if (!line.trim()) continue;
+        out.push(`<p>${inline(line)}</p>`);
+    }
+    flushTable();
+    if (inList) out.push('</ul>');
+    if (inCode) out.push('</code></pre>');
+    return out.join('\n');
+}
+
+async function loadGuide() {
+    const body = document.getElementById('guideBody');
+    try {
+        const res = await fetch('/docs/USER_GUIDE.md');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const md = await res.text();
+        body.innerHTML = renderMarkdown(md);
+    } catch (e) {
+        console.warn('Could not load user guide:', e);
+        body.textContent = '⚠️ Could not load the user manual.';
+    }
+}
+loadGuide();
+</script>
+</body>
+</html>
