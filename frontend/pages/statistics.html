@@ -53,7 +53,28 @@
         .stats-table th.sortable { cursor: pointer; user-select: none; white-space: nowrap; }
         .stats-table th.sortable:hover { color: var(--accent, #4a90d9); }
         .stats-table a { color: var(--primary, #4a90d9); text-decoration: underline; }
-        .stats-back-link { font-size: 0.9rem; }
+
+        .stats-back-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            font-size: 0.85rem;
+            font-weight: 600;
+            color: var(--text-muted, #64748b);
+            text-decoration: none;
+            padding: 0.4rem 0.9rem 0.4rem 0.7rem;
+            border: 1.5px solid var(--border, #e2e8f0);
+            border-radius: 999px;
+            background: var(--surface, #f8fafc);
+            transition: color 0.15s, border-color 0.15s, background 0.15s, transform 0.15s;
+        }
+        .stats-back-link:hover {
+            color: var(--accent, #4a90d9);
+            border-color: var(--accent, #4a90d9);
+            background: rgba(99, 102, 241, 0.08);
+            transform: translateX(-2px);
+        }
+        .stats-back-link .arrow { font-size: 1rem; line-height: 1; }
 
         .link-card {
             display: flex;
@@ -129,8 +150,8 @@
 </head>
 <body>
 <div class="stats-page-container">
-    <p class="stats-back-link"><a href="/index.html">&larr; Back to store</a></p>
-    <div class="scheduler-hero" style="margin:0 0 1.5rem">
+    <a href="/index.html" class="stats-back-link"><span class="arrow">&larr;</span> Back to store</a>
+    <div class="scheduler-hero" style="margin:1rem 0 1.5rem">
         <div class="scheduler-hero-icon">📊</div>
         <div class="scheduler-hero-text">
             <h1>Statistics</h1>
