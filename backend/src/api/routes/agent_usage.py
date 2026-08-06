@@ -61,6 +61,7 @@ class AgentUsageTotals(BaseModel):
     total_seconds: int
     total_credits: float
     session_count: int
+    user_count: int
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -91,6 +92,9 @@ async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[Age
         func.sum(AgentUsageEvent.duration_seconds).label("total_seconds"),
         func.sum(AgentUsageEvent.credits).label("total_credits"),
         func.count(AgentUsageEvent.id).label("session_count"),
+        # COUNT(DISTINCT user_id) ignores NULLs (anonymous/unlinked events) on both
+        # SQLite and Postgres, so this is the number of distinct linked accounts only.
+        func.count(func.distinct(AgentUsageEvent.user_id)).label("user_count"),
     ).group_by(AgentUsageEvent.agent_name)
     if user_id is not None:
         query = query.where(AgentUsageEvent.user_id == user_id)
@@ -101,6 +105,7 @@ async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[Age
             total_seconds=int(row.total_seconds or 0),
             total_credits=float(row.total_credits or 0),
             session_count=int(row.session_count or 0),
+            user_count=int(row.user_count or 0),
         )
         for row in result.all()
     ]

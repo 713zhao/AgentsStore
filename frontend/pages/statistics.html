@@ -194,10 +194,11 @@ function renderUsageTable(agents) {
             <td>${a.agent_name}</td>
             <td>${formatDuration(a.total_seconds)}</td>
             <td>${a.session_count}</td>
+            <td>${a.user_count}</td>
         </tr>`).join('');
     return `
         <table class="stats-table">
-            <thead><tr><th>Agent</th><th>Total time</th><th>Sessions</th></tr></thead>
+            <thead><tr><th>Agent</th><th>Total time</th><th>Sessions</th><th>Users</th></tr></thead>
             <tbody>${rows}</tbody>
         </table>`;
 }
