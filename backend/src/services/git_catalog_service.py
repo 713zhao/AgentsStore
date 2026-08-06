@@ -149,6 +149,19 @@ class GitCatalogService:
             current_main = (item.branch or "").strip().lower() == self.main_branch.lower()
             if current_main and not existing_main:
                 by_name[key] = item
+                continue
+            if existing_main or current_main:
+                continue
+            # Neither duplicate is on main: prefer whichever copy has actually been
+            # organized (a project assigned or category tags set) over an untouched
+            # duplicate, so a user's own Project/Category edit on one row is never
+            # silently shadowed by another stale row that happens to share the same name.
+            existing_meta = self._catalog_metadata(existing)
+            current_meta = self._catalog_metadata(item)
+            existing_organized = bool(existing_meta.get("project")) or self._has_tags(existing.tags)
+            current_organized = bool(current_meta.get("project")) or self._has_tags(item.tags)
+            if current_organized and not existing_organized:
+                by_name[key] = item
 
         deduped_items.extend(by_name.values())
         deduped_items.sort(key=lambda i: ((i.name or "").lower(), 0 if (i.branch or "").strip().lower() == self.main_branch.lower() else 1))
@@ -1468,7 +1481,13 @@ class GitCatalogService:
         Deliberately named 'task project' (not just 'project') to avoid confusion with the
         unrelated `projects/<name>` git-branch feature exposed at GET /catalog/projects."""
         result = await self.db.execute(
-            select(CatalogItem.metadata_json).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+            select(CatalogItem.metadata_json).where(
+                CatalogItem.kind == kind,
+                CatalogItem.is_active == True,  # noqa: E712
+                # Match list_items' own visibility filter — items on a `projects/<name>`
+                # branch aren't shown in this listing, so they must not be suggested here either.
+                ~CatalogItem.branch.like(f"{self.project_branch_prefix}/%"),
+            )
         )
         # Dedupe case-insensitively (different users may type "Release 1.0" vs
         # "release 1.0" for what's really the same project) — first-seen casing wins.
@@ -1491,7 +1510,11 @@ class GitCatalogService:
         across active items of this kind — lets the Edit form suggest previously-used tags
         instead of the user retyping the same ones from scratch every time."""
         result = await self.db.execute(
-            select(CatalogItem.tags).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+            select(CatalogItem.tags).where(
+                CatalogItem.kind == kind,
+                CatalogItem.is_active == True,  # noqa: E712
+                ~CatalogItem.branch.like(f"{self.project_branch_prefix}/%"),
+            )
         )
         tags_by_key: dict = {}
         for (raw_tags,) in result.all():

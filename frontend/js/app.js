@@ -506,6 +506,10 @@ let _selectedSchedulerProject = '';
 
 function onSchedulerProjectFilterChange(project) {
     _selectedSchedulerProject = project;
+    const select = document.getElementById('schedulerProjectFilter');
+    if (select) select.value = project;
+    const clearBtn = document.getElementById('schedulerProjectFilterClear');
+    if (clearBtn) clearBtn.hidden = !project;
     renderSchedulerFilteredList();
 }
 
@@ -515,8 +519,16 @@ function renderSchedulerFilteredList() {
     const items = _selectedSchedulerProject
         ? _schedulerItemsRaw.filter((i) => (i.project || '') === _selectedSchedulerProject)
         : _schedulerItemsRaw;
+    const countEl = document.getElementById('schedulerResultsCount');
+    if (countEl) {
+        countEl.textContent = _selectedSchedulerProject
+            ? `${items.length} of ${_schedulerItemsRaw.length} task${_schedulerItemsRaw.length === 1 ? '' : 's'}`
+            : `${items.length} task${items.length === 1 ? '' : 's'}`;
+    }
     if (!items.length) {
-        list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching scheduler tasks were found.</p></div>';
+        list.innerHTML = _selectedSchedulerProject
+            ? '<div class="empty-state catalog-empty"><h3>No tasks in this project</h3><p>No scheduler task is currently assigned to this project.</p></div>'
+            : '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching scheduler tasks were found.</p></div>';
         return;
     }
     list.innerHTML = items.map(renderSchedulerItem).join('');
@@ -1245,6 +1257,9 @@ async function deleteCatalogItem(itemId, itemName) {
             throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
         }
         showNotification(`Deleted "${itemName || 'item'}".`, 'success');
+        // Instantly drop it from the cached scheduler list too (belt-and-braces alongside
+        // navigateTo's own fresh refetch below) so it can never appear to linger.
+        _schedulerItemsRaw = _schedulerItemsRaw.filter((i) => String(i.id) !== String(itemId));
         navigateTo(_detailBackTarget || 'discoverPage');
     } catch (err) {
         showNotification('Delete failed: ' + err.message, 'error');
