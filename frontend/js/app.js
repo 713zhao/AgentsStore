@@ -479,6 +479,12 @@ async function loadCatalogItems(kind) {
     try {
         const data = await api.get(`/catalog/${encodeURIComponent(kind)}?${params.toString()}`);
         const items = data.items || [];
+        if (kind === 'schedulers') {
+            _schedulerItemsRaw = items;
+            loadSchedulerProjectsFilter();
+            renderSchedulerFilteredList();
+            return;
+        }
         if (!items.length) {
             list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching items were found in the indexed catalog branches.</p></div>';
             return;
@@ -486,6 +492,80 @@ async function loadCatalogItems(kind) {
         list.innerHTML = items.map(renderCatalogItem).join('');
     } catch (error) {
         list.innerHTML = `<p class="error-message">Failed to load ${escapeHtml(kind)}: ${escapeHtml(error.message)}</p>`;
+    }
+}
+
+// ============================================================
+// Schedulers page: Project grouping + freeform category tags
+// (per-item "project"/"tags" set via PUT /catalog/{id}, any owner allowed —
+// distinct from the unrelated `projects/<name>` git-branch feature above.)
+// ============================================================
+
+let _schedulerItemsRaw = [];
+let _selectedSchedulerProject = '';
+
+function onSchedulerProjectFilterChange(project) {
+    _selectedSchedulerProject = project;
+    renderSchedulerFilteredList();
+}
+
+function renderSchedulerFilteredList() {
+    const list = document.getElementById('schedulersCatalogList');
+    if (!list) return;
+    const items = _selectedSchedulerProject
+        ? _schedulerItemsRaw.filter((i) => (i.project || '') === _selectedSchedulerProject)
+        : _schedulerItemsRaw;
+    if (!items.length) {
+        list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching scheduler tasks were found.</p></div>';
+        return;
+    }
+    list.innerHTML = items.map(renderSchedulerItem).join('');
+}
+
+async function loadSchedulerProjectsFilter() {
+    const select = document.getElementById('schedulerProjectFilter');
+    if (!select) return;
+    try {
+        const data = await api.get('/catalog/schedulers/task-projects');
+        const projects = data.projects || [];
+        const current = select.value;
+        select.innerHTML = '<option value="">All Projects</option>' +
+            projects.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+        if (current && projects.includes(current)) select.value = current;
+        else _selectedSchedulerProject = '';
+    } catch (error) {
+        console.warn('Could not load scheduler task-projects:', error);
+    }
+}
+
+function renderSchedulerItem(item) {
+    const base = renderCatalogItem(item);
+    const canOrganize = canEditCatalogItem(item);
+    const projectBadge = item.project ? `<span class="scheduler-project-badge">📁 ${escapeHtml(item.project)}</span>` : '';
+    const tagBadges = (item.tags || []).map((t) => `<span class="scheduler-tag-badge">${escapeHtml(t)}</span>`).join('');
+    const organizeBtn = canOrganize
+        ? `<button class="btn btn-sm btn-secondary scheduler-organize-btn" onclick="event.stopPropagation(); organizeSchedulerItem('${escapeHtml(item.id)}')">🏷️ Organize</button>`
+        : '';
+    if (!projectBadge && !tagBadges && !organizeBtn) return base;
+    const tagsRow = `<div class="scheduler-card-tags-row">${projectBadge}${tagBadges}${organizeBtn}</div>`;
+    // Insert the tags row right after the description paragraph, inside the card body.
+    return base.replace('</p>\n    </div>\n    <div class="agent-card-footer">', `</p>\n        ${tagsRow}\n    </div>\n    <div class="agent-card-footer">`);
+}
+
+async function organizeSchedulerItem(itemId) {
+    const item = _schedulerItemsRaw.find((i) => String(i.id) === String(itemId));
+    if (!item) return;
+    const project = window.prompt('Project (leave blank for none):', item.project || '');
+    if (project === null) return; // cancelled
+    const tagsStr = window.prompt('Categories / tags, comma separated:', (item.tags || []).join(', '));
+    if (tagsStr === null) return; // cancelled
+    const tags = tagsStr.split(',').map((t) => t.trim()).filter(Boolean);
+    try {
+        await api.put(`/catalog/${encodeURIComponent(itemId)}`, { project: project.trim(), tags });
+        showNotification('Scheduler task organized.', 'success');
+        loadCatalogItems('schedulers');
+    } catch (error) {
+        showNotification('Could not save: ' + error.message, 'error');
     }
 }
 

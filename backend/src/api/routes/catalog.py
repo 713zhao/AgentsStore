@@ -179,6 +179,17 @@ async def check_catalog_duplicate(
     return await _catalog_name_conflicts(kind, item_name, user, db)
 
 
+@router.get("/{kind}/task-projects")
+async def list_catalog_task_projects(kind: str, db: AsyncSession = Depends(get_db)):
+    """Distinct 'project' groupings currently assigned to items of this kind (e.g. for the
+    Schedulers page's project filter dropdown). Named 'task-projects' to avoid confusion with
+    the unrelated `projects/<name>` git-branch feature at GET /catalog/projects."""
+    if kind not in CATALOG_KINDS:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown catalog kind")
+    svc = GitCatalogService(db)
+    return {"projects": await svc.list_task_projects(kind)}
+
+
 
 @router.post("/sync", status_code=status.HTTP_200_OK)
 async def sync_catalog(db: AsyncSession = Depends(get_db)):
@@ -252,6 +263,10 @@ async def edit_catalog_item(
             category=payload.get("category") if can_edit_content else None,
             contributors=contributors if can_edit_content else None,
             maturity_status=payload.get("maturity_status"),
+            # Project + freeform category tags: any owner may organize their own item,
+            # not just maintainers (unlike name/description/content/category/contributors above).
+            project=payload.get("project"),
+            tags=payload.get("tags"),
             is_maintainer=user.is_maintainer,
         )
     except RuntimeError as exc:

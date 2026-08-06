@@ -594,6 +594,52 @@ body {
     box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
 }
 
+.scheduler-project-filter {
+    padding: 0.6rem 1rem;
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.scheduler-project-filter:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.12);
+}
+
+.scheduler-card-tags-row {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    margin: 0.4rem 0;
+}
+.scheduler-project-badge {
+    background: rgba(99, 102, 241, 0.12);
+    color: var(--accent, #4a90d9);
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    white-space: nowrap;
+}
+.scheduler-tag-badge {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 0.15rem 0.6rem;
+    font-size: 0.72rem;
+    white-space: nowrap;
+}
+.scheduler-organize-btn {
+    font-size: 0.75rem;
+    padding: 0.25rem 0.6rem;
+}
+
 .page.catalog-page .agents-grid {
     padding: 1.5rem 2rem 3rem;
     max-width: 1100px;

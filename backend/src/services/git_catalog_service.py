@@ -169,6 +169,7 @@ class GitCatalogService:
                 "slug": item.slug,
                 "description": item.description,
                 "tags": tags if isinstance(tags, list) else [],
+                "project": meta.get("project") or "",
                 "git_path": self._repo_git_path(item.git_path),
                 "branch": item.branch,
                 "author_name": item.author_name,
@@ -234,6 +235,7 @@ class GitCatalogService:
             "description": item.description or "",
             "category": category or "",
             "tags": tags if isinstance(tags, list) else [],
+            "project": meta.get("project") or "",
             "git_path": self._repo_git_path(item.git_path),
             "branch": item.branch,
             "author_name": item.author_name,
@@ -312,6 +314,8 @@ class GitCatalogService:
         category: Optional[str] = None,
         contributors: Optional[List[str]] = None,
         maturity_status: Optional[str] = None,
+        project: Optional[str] = None,
+        tags: Optional[List[str]] = None,
         is_maintainer: bool = False,
     ) -> dict:
         """Update item metadata and optionally commit content to the item's branch."""
@@ -321,11 +325,11 @@ class GitCatalogService:
         if description is not None:
             item.description = description.strip() or None
 
-        # Persist category, contributors, and maturity status inside metadata_json.
+        # Persist category, contributors, maturity status, and project inside metadata_json.
         clean_contributors = None
         if contributors is not None:
             clean_contributors = [c.strip() for c in contributors if c and c.strip()]
-        if category is not None or clean_contributors is not None or maturity_status is not None:
+        if category is not None or clean_contributors is not None or maturity_status is not None or project is not None:
             meta = self._catalog_metadata(item)
             if category is not None:
                 meta["category"] = category.strip() or None
@@ -333,7 +337,15 @@ class GitCatalogService:
                 meta["contributors"] = [{"name": n} for n in clean_contributors]
             if maturity_status is not None:
                 meta["maturity_status"] = self._normalize_maturity_status(maturity_status)
+            if project is not None:
+                meta["project"] = project.strip() or None
             item.metadata_json = json.dumps(meta)
+
+        # Freeform "category" tags (independent of the single admin-controlled `category`
+        # field above) — any owner may set these on their own item.
+        if tags is not None:
+            clean_tags = [t.strip() for t in tags if t and t.strip()]
+            item.tags = json.dumps(clean_tags)
 
         if content is not None:
             await asyncio.to_thread(
@@ -1398,6 +1410,30 @@ class GitCatalogService:
             return meta if isinstance(meta, dict) else {}
         except (json.JSONDecodeError, ValueError, TypeError):
             return {}
+
+    async def list_task_projects(self, kind: str) -> List[str]:
+        """Distinct 'project' values (see edit_item_on_main) currently assigned to active
+        items of this kind — e.g. for populating the Schedulers page's project filter.
+        Deliberately named 'task project' (not just 'project') to avoid confusion with the
+        unrelated `projects/<name>` git-branch feature exposed at GET /catalog/projects."""
+        result = await self.db.execute(
+            select(CatalogItem.metadata_json).where(CatalogItem.kind == kind, CatalogItem.is_active == True)  # noqa: E712
+        )
+        # Dedupe case-insensitively (different users may type "Release 1.0" vs
+        # "release 1.0" for what's really the same project) — first-seen casing wins.
+        projects_by_key: dict = {}
+        for (metadata_json,) in result.all():
+            if not metadata_json:
+                continue
+            try:
+                meta = json.loads(metadata_json)
+            except (json.JSONDecodeError, ValueError, TypeError):
+                continue
+            project = (meta or {}).get("project") if isinstance(meta, dict) else None
+            project = str(project).strip() if project else ""
+            if project:
+                projects_by_key.setdefault(project.lower(), project)
+        return sorted(projects_by_key.values(), key=str.lower)
 
     def _normalize_maturity_status(self, value: Optional[str]) -> str:
         candidate = str(value or "").strip().lower()
