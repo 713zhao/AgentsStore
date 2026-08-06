@@ -64,15 +64,22 @@ body {
 
 .sidebar-brand-manual {
     margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font-size: 1rem;
     line-height: 1;
-    padding: 0.3rem;
+    padding: 0.35rem 0.5rem;
     border-radius: 6px;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.14);
     text-decoration: none;
-    opacity: 0.75;
+    opacity: 0.85;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.15);
     transition: all 0.15s;
 }
-.sidebar-brand-manual:hover { opacity: 1; background: rgba(255,255,255,0.1); }
+.sidebar-brand-manual:hover { opacity: 1; background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.28); }
 .sidebar-brand-manual:active { transform: scale(0.9); }
 
 .sidebar-nav {
