@@ -693,8 +693,9 @@ async function installCatalogItem(itemId, itemName) {
         const link = document.createElement('a');
         link.href = url;
         // Filename is derived from the Content-Disposition header set by the
-        // backend, which always pins the exact resolved version — never a
-        // static/"latest" name — so the same fetch below re-reads it.
+        // backend, which uses the item's plain display name (no kind/slug/
+        // version prefix) so downstream tools showing the filename verbatim
+        // (e.g. AAP's scheduler-import prompt) stay short and readable.
         const disposition = resp.headers.get('Content-Disposition') || '';
         const match = /filename="?([^"]+)"?/i.exec(disposition);
         link.download = match ? match[1] : `${itemName || 'catalog-item'}.zip`;

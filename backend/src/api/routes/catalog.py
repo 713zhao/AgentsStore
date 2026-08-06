@@ -458,11 +458,14 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
     except (RuntimeError, FileNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
 
-    # Always pin the downloaded file/archive to the resolved version number —
-    # never ship an unversioned "latest" filename that could silently
-    # overwrite an older download or leave users unsure which revision they
-    # installed.
-    version = await svc.resolve_version(item)
+    # Resolved version is still tracked server-side (see resolve_version) for
+    # cache-busting/debugging, but the downloaded filename itself uses the
+    # item's plain display name — a kind/slug/version-prefixed filename (e.g.
+    # "schedulers-mount-faber-6m-build-v01.01.01.json") makes downstream tools
+    # that surface the filename verbatim (like AAP's "looks like a scheduler
+    # export" import prompt) show an unreadably long name.
+    await svc.resolve_version(item)
+    base_name = _safe_download_filename(item.name)
 
     if path.is_file():
         # Single-file items (hooks, schedulers, agents) download as their
@@ -473,7 +476,7 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
         # if double-clicking the download opens the JSON directly, not a
         # zip that would first need to be extracted.
         data = path.read_bytes()
-        filename = f"{item.kind}-{item.slug}-{version}{path.suffix}"
+        filename = f"{base_name}{path.suffix}"
         media_type = "application/json" if path.suffix.lower() == ".json" else "application/octet-stream"
         return StreamingResponse(
             iter([data]),
@@ -487,9 +490,15 @@ async def download_catalog_item(item_id: uuid.UUID, db: AsyncSession = Depends(g
             if child.is_file():
                 archive.write(child, arcname=child.relative_to(path.parent).as_posix())
     zip_buffer.seek(0)
-    filename = f"{item.kind}-{item.slug}-{version}.zip"
+    filename = f"{base_name}.zip"
     return StreamingResponse(
         iter([zip_buffer.getvalue()]),
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _safe_download_filename(name: str) -> str:
+    """Strip characters that are invalid/unsafe in a downloaded filename, keeping the plain title readable."""
+    cleaned = re.sub(r'[\\/:*?"<>|]', "", name).strip()
+    return cleaned or "download"
