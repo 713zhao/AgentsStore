@@ -24,6 +24,7 @@ PUBLIC_ROUTES = {
     "/api/auth/reset-password",
     "/api/extension-version",
     "/api/extension-downloads",
+    "/api/agent-usage/",
     "/api/agent-usage/summary",
 }
 
