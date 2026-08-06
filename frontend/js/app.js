@@ -735,9 +735,8 @@ async function installCatalogItem(itemId, itemName) {
 }
 
 // ============================================================
-// Catalog Install — read-instructions confirmation gate
-// Users must open the manual/instructions and tick the confirm box before
-// the Download button is enabled. Prevents blind one-click downloads.
+// Catalog Install — shows the item's description + instructions before
+// downloading (informational only, download is available immediately).
 // ============================================================
 
 let _catalogInstallPending = null;
@@ -749,13 +748,12 @@ async function openCatalogInstallConfirm(itemId, itemName) {
 
     const nameEl = document.getElementById('catalogInstallConfirmName');
     const versionEl = document.getElementById('catalogInstallConfirmVersion');
+    const descEl = document.getElementById('catalogInstallConfirmDescription');
     const bodyEl = document.getElementById('catalogInstallConfirmBody');
-    const checkEl = document.getElementById('catalogInstallConfirmCheck');
     if (nameEl) nameEl.textContent = itemName || 'this item';
     if (versionEl) versionEl.textContent = '';
-    if (checkEl) checkEl.checked = false;
+    if (descEl) descEl.textContent = '';
     if (bodyEl) bodyEl.innerHTML = '<div class="loading"><div class="spinner"></div><p>Loading instructions…</p></div>';
-    updateCatalogInstallConfirmState();
     modal.style.display = 'flex';
 
     try {
@@ -763,6 +761,7 @@ async function openCatalogInstallConfirm(itemId, itemName) {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const item = await r.json();
         if (versionEl) versionEl.textContent = item.version || 'v01.01.01';
+        if (descEl) descEl.textContent = item.description || 'No description available yet.';
         if (bodyEl) {
             bodyEl.innerHTML = item.content
                 ? _renderMarkdownInSpa(item.content)
@@ -777,16 +776,6 @@ function closeCatalogInstallConfirmModal() {
     const modal = document.getElementById('catalogInstallConfirmModal');
     if (modal) modal.style.display = 'none';
     _catalogInstallPending = null;
-}
-
-function updateCatalogInstallConfirmState() {
-    const checked = !!document.getElementById('catalogInstallConfirmCheck')?.checked;
-    const btn = document.getElementById('catalogInstallConfirmBtn');
-    if (btn) {
-        btn.disabled = !checked;
-        btn.classList.toggle('btn-disabled', !checked);
-        btn.setAttribute('aria-disabled', checked ? 'false' : 'true');
-    }
 }
 
 async function confirmCatalogInstallDownload() {

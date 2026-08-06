@@ -1289,6 +1289,17 @@ body {
 .detail-manual pre code { font-size: 0.85rem; }
 .detail-manual strong { color: var(--text); }
 
+.install-confirm-description {
+    background: var(--surface, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 8px;
+    padding: 0.75rem 1rem;
+    margin: 0.75rem 0 0;
+    color: var(--text);
+    line-height: 1.6;
+    font-size: 0.95rem;
+}
+
 .version-table {
     width: 100%;
     border-collapse: collapse;

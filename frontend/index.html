@@ -528,22 +528,18 @@
 <div id="catalogInstallConfirmModal" class="modal" style="display:none" onclick="if(event.target===this) closeCatalogInstallConfirmModal()">
     <div class="modal-content modal-content-lg">
         <button class="close" onclick="closeCatalogInstallConfirmModal()">&times;</button>
-        <h2 style="margin-top:0">📖 Read Before Installing</h2>
+        <h2 style="margin-top:0">� Install</h2>
         <p style="color:var(--text-muted);margin-top:-4px;font-size:0.9rem">
             <strong id="catalogInstallConfirmName"></strong>
             <span class="badge version-badge" id="catalogInstallConfirmVersion"></span>
         </p>
+        <p id="catalogInstallConfirmDescription" class="install-confirm-description"></p>
         <div id="catalogInstallConfirmBody" class="detail-manual"
              style="max-height:340px;overflow-y:auto;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:12px;margin-top:8px"></div>
 
-        <label style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;font-size:0.85rem;cursor:pointer">
-            <input type="checkbox" id="catalogInstallConfirmCheck" style="margin-top:3px" onchange="updateCatalogInstallConfirmState()" />
-            <span>I have read and understood the instructions above.</span>
-        </label>
-
         <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:20px">
             <button class="btn btn-secondary" onclick="closeCatalogInstallConfirmModal()">Cancel</button>
-            <button class="btn btn-primary btn-disabled" id="catalogInstallConfirmBtn" disabled aria-disabled="true" onclick="confirmCatalogInstallDownload()">⬇ Download</button>
+            <button class="btn btn-primary" id="catalogInstallConfirmBtn" onclick="confirmCatalogInstallDownload()">⬇ Download</button>
         </div>
     </div>
 </div>
