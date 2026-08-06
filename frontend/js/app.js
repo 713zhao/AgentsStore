@@ -955,9 +955,15 @@ function canEditCatalogItem(item) {
     const user = getCurrentAuthUser();
     if (!user) return false;
     if (user.isAdmin) return true;
-    const branch = String(item?.branch || '').trim().toLowerCase();
     const username = String(user.username || '').trim().toLowerCase();
-    return !!(branch && username && branch === `personal/${username}`);
+    if (!username) return false;
+    const branch = String(item?.branch || '').trim().toLowerCase();
+    if (branch === `personal/${username}`) return true;
+    // Fall back to matching the item's recorded author (the backend's own
+    // `_require_catalog_editor` check allows this too) — the branch alone can miss cases
+    // like items synced/uploaded outside a plain `personal/<username>` branch.
+    const authorName = String(item?.author_name || '').trim().toLowerCase();
+    return !!(authorName && authorName === username);
 }
 
 // ============================================================
