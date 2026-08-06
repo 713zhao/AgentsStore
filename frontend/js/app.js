@@ -1367,6 +1367,11 @@ function _showCatalogEditModal(item) {
         const el = document.getElementById(id);
         if (el) el.disabled = !adminMode;
     });
+    // Schedulers have their own freeform, owner-editable "Categories / Tags" (the
+    // "🏷️ Organize" button) — hide this single admin-only Category field there entirely,
+    // instead of just greying it out, so it isn't confused for the same feature.
+    const categoryGroup = document.getElementById('catalogEditCategoryGroup');
+    if (categoryGroup) categoryGroup.style.display = (item.kind === 'schedulers' && !adminMode) ? 'none' : '';
     const aiBtn = document.getElementById('catalogEditAiBtn');
     if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
     const saveBtn = document.getElementById('catalogEditSaveBtn');
