@@ -52,7 +52,8 @@ async function loadStats() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const entries = Object.entries(data.versions || {})
-            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
+            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }))
+            .slice(0, 10);
 
         if (!entries.length) {
             body.textContent = 'No downloads recorded yet.';

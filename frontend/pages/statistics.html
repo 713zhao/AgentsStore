@@ -213,7 +213,8 @@ async function loadDownloadStats() {
         document.getElementById('totalDownloadsValue').textContent = data.total ?? 0;
 
         const entries = Object.entries(data.versions || {})
-            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
+            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }))
+            .slice(0, 10);
         if (!entries.length) {
             body.textContent = 'No downloads recorded yet.';
             return;
