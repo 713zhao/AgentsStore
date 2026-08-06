@@ -3,11 +3,14 @@ Agent usage stats — records how long/how many credits a custom chat agent
 (e.g. "Router", "GTest") was used for, reported by the AAP VS Code extension
 at the end of each chat session:
 
-  POST /api/agent-usage          - record one usage session
-  GET  /api/agent-usage/summary  - public per-agent totals (everyone, summed)
-  GET  /api/agent-usage/me       - the calling (authenticated) user's own per-agent totals
+  POST /api/agent-usage             - record one usage session
+  GET  /api/agent-usage/summary     - public per-agent totals (everyone, summed)
+  GET  /api/agent-usage/me          - the calling (authenticated) user's own per-agent totals
+  POST /api/agent-usage/link-token  - mint a long-lived token to paste into AAP, so future
+                                       usage reports get attributed to the calling account
 """
 import uuid
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -17,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
 from ...models import AgentUsageEvent
-from ...security.jwt_handler import decode_access_token
+from ...security.jwt_handler import create_access_token, decode_access_token
 
 router = APIRouter()
 
@@ -125,3 +128,19 @@ async def get_my_agent_usage(request: Request, db: AsyncSession = Depends(get_db
         return {"agents": []}
     agents = await _aggregate(db, user_id=user_id)
     return {"agents": [a.model_dump() for a in agents]}
+
+
+class LinkTokenResponse(BaseModel):
+    token: str
+    expires_at: str
+
+
+@router.post("/link-token", response_model=LinkTokenResponse)
+async def create_agent_usage_link_token(request: Request):
+    """Requires authentication (short-lived website login session). Mints a long-lived
+    (1 year) token the user pastes into their AAP VS Code extension (`AAP: Link
+    AgentStore Account` command) — future `POST /api/agent-usage` reports from that
+    install then attribute the session to this account instead of counting anonymously."""
+    user_id = _require_user_id(request)
+    token, expires_at = create_access_token(user_id, expires_delta=timedelta(days=365))
+    return LinkTokenResponse(token=token, expires_at=expires_at.isoformat())

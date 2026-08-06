@@ -77,15 +77,11 @@
 
     <section class="stats-section">
         <h2>Agent Usage</h2>
-        <p style="color:var(--text-muted);margin-top:0">Total time spent and AI credits used per agent, summed across every user.</p>
+        <p style="color:var(--text-muted);margin-top:0">Total time spent per agent, summed across every user.</p>
         <div class="stats-big-numbers">
             <div class="stats-big-number">
                 <div class="value" id="totalUsageTimeValue">—</div>
                 <div class="label">Total time used</div>
-            </div>
-            <div class="stats-big-number">
-                <div class="value" id="totalUsageCreditsValue">—</div>
-                <div class="label">Total credits spent</div>
             </div>
             <div class="stats-big-number">
                 <div class="value" id="totalUsageSessionsValue">—</div>
@@ -99,6 +95,17 @@
         <h2>Your Usage</h2>
         <p style="color:var(--text-muted);margin-top:0">Only visible to you — usage reported while signed in to your account.</p>
         <div id="myUsageBody">Loading…</div>
+        <div style="margin-top:1rem">
+            <button id="btnGenLinkToken" type="button">🔗 Link this AAP install to your account</button>
+            <div id="linkTokenBox" style="display:none;margin-top:0.75rem">
+                <p style="margin:0 0 0.4rem;font-size:0.85rem;color:var(--text-muted)">
+                    Copy this token, then in VS Code run <strong>AAP: Link AgentStore Account</strong>
+                    (Command Palette) and paste it. Valid for 1 year.
+                </p>
+                <textarea id="linkTokenValue" readonly rows="3" style="width:100%;font-family:monospace;font-size:0.8rem" onclick="this.select()"></textarea>
+                <button id="btnCopyLinkToken" type="button" style="margin-top:0.4rem">📋 Copy</button>
+            </div>
+        </div>
     </section>
 </div>
 
@@ -115,22 +122,17 @@ function formatDuration(totalSeconds) {
     return `${s}s`;
 }
 
-function formatCredits(credits) {
-    return (credits || 0).toFixed(2);
-}
-
 function renderUsageTable(agents) {
     if (!agents.length) return 'No agent usage recorded yet.';
     const rows = agents.map(a => `
         <tr>
             <td>${a.agent_name}</td>
             <td>${formatDuration(a.total_seconds)}</td>
-            <td>${formatCredits(a.total_credits)}</td>
             <td>${a.session_count}</td>
         </tr>`).join('');
     return `
         <table class="stats-table">
-            <thead><tr><th>Agent</th><th>Total time</th><th>Total credits</th><th>Sessions</th></tr></thead>
+            <thead><tr><th>Agent</th><th>Total time</th><th>Sessions</th></tr></thead>
             <tbody>${rows}</tbody>
         </table>`;
 }
@@ -174,7 +176,6 @@ async function loadAgentUsageSummary() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         document.getElementById('totalUsageTimeValue').textContent = formatDuration(data.total_seconds);
-        document.getElementById('totalUsageCreditsValue').textContent = formatCredits(data.total_credits);
         document.getElementById('totalUsageSessionsValue').textContent = data.total_sessions ?? 0;
         body.innerHTML = renderUsageTable(data.agents || []);
     } catch (e) {
@@ -200,6 +201,31 @@ async function loadMyUsage() {
         body.textContent = '⚠️ Could not load your usage stats.';
     }
 }
+
+async function generateLinkToken() {
+    const box = document.getElementById('linkTokenBox');
+    const valueEl = document.getElementById('linkTokenValue');
+    try {
+        const res = await fetch(`${API_BASE}/agent-usage/link-token`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${window.AuthService.getToken()}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        valueEl.value = data.token;
+        box.style.display = 'block';
+    } catch (e) {
+        console.warn('Could not generate link token:', e);
+        alert('Could not generate a link token. Please try again.');
+    }
+}
+
+document.getElementById('btnGenLinkToken')?.addEventListener('click', generateLinkToken);
+document.getElementById('btnCopyLinkToken')?.addEventListener('click', () => {
+    const valueEl = document.getElementById('linkTokenValue');
+    valueEl.select();
+    navigator.clipboard?.writeText(valueEl.value);
+});
 
 loadDownloadStats();
 loadAgentUsageSummary();
