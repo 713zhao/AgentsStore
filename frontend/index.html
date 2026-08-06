@@ -271,14 +271,14 @@
 
         <!-- Projects Page -->
         <section id="projectsPage" class="page">
-            <div class="page-header">
-                <h1>Projects</h1>
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">📁</div>
+                <div class="scheduler-hero-text">
+                    <h1>Projects</h1>
+                    <p class="scheduler-hero-subtitle">Each project has its own branch with project-specific agents, skills and scripts. Click a project to open its full list in a new window.</p>
+                </div>
             </div>
-            <p style="color:var(--text-muted);font-size:0.9rem;margin:-0.5rem 2rem 1rem">
-                Each project has its own branch with project-specific agents, skills and scripts.
-                Click a project to open its full list in a new window.
-            </p>
-            <div id="projectsGrid" class="agents-grid" style="padding:0 2rem 2rem"></div>
+            <div id="projectsGrid" class="agents-grid" style="padding:1.5rem 2rem 2rem"></div>
             <div class="loading" id="projectsLoading" style="display:none">
                 <div class="spinner"></div>
                 <p>Loading projects…</p>
@@ -292,22 +292,30 @@
 
         <!-- My Agents Page -->
         <section id="myAgentsPage" class="page">
-            <div class="page-header">
-                <h1>My Agents</h1>
-                <div style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center">
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">🗂️</div>
+                <div class="scheduler-hero-text">
+                    <h1>My Agents</h1>
+                    <p class="scheduler-hero-subtitle">Agents you've published and agents you've added to your collection from Discover.</p>
+                </div>
+                <div style="display:flex;gap:0.75rem;flex-wrap:wrap;align-items:center;flex-shrink:0">
                     <button id="spaInstallAllBtn" class="btn btn-secondary" style="display:none">&#128229; Install All</button>
                     <button id="publishNewBtn" class="btn btn-primary">+ Publish New Agent</button>
                 </div>
             </div>
-            <div id="myAgentsList" class="my-agents-container"></div>
+            <div id="myAgentsList" class="my-agents-container" style="margin-top:1.5rem"></div>
         </section>
 
         <!-- Publish Page -->
         <section id="publishPage" class="page">
-            <div class="page-header">
-                <h1>Publish an Agent</h1>
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">🚀</div>
+                <div class="scheduler-hero-text">
+                    <h1>Publish an Agent</h1>
+                    <p class="scheduler-hero-subtitle">Share an agent, skill, script, MCP-server, hook or scheduler task with the community.</p>
+                </div>
             </div>
-            <div class="form-card">
+            <div class="form-card" style="margin-top:1.5rem">
                 <form id="publishForm" onsubmit="publishAgent(event)">
                     <div class="form-group">
                         <label for="publishKind">Item Type *</label>
