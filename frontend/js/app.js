@@ -1087,7 +1087,7 @@ async function showAgentDetail(agentId) {
 
   <section class="detail-section">
     <h2>Description</h2>
-    <p>${_e(a.description || 'No description provided.')}</p>
+    <div class="detail-manual">${a.description ? _renderMarkdownInSpa(a.description) : '<p style="color:var(--text-muted);font-style:italic">No description provided.</p>'}</div>
   </section>
 
   ${(() => {
@@ -1205,7 +1205,7 @@ async function showCatalogDetail(itemId) {
 
   <section class="detail-section">
     <h2>Description</h2>
-    <p>${_e(item.description || 'No description available yet.')}</p>
+    <div class="detail-manual">${item.description ? _renderMarkdownInSpa(item.description) : '<p style="color:var(--text-muted);font-style:italic">No description available yet.</p>'}</div>
     ${tagsHtml}
   </section>
 
