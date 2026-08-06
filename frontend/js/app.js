@@ -743,6 +743,19 @@ function toggleCatalogInstallConfirmBody() {
     toggleBtn.textContent = bodyEl.hidden ? '▶ View details' : '▼ Hide details';
 }
 
+/** Toggles a collapsible detail-page section (e.g. "Details"/README content) — the header
+ * itself is clickable, and its own arrow button flips ▶/▼ to match the body's visibility. */
+function toggleDetailSection(bodyId, headerEl) {
+    const bodyEl = document.getElementById(bodyId);
+    if (!bodyEl) return;
+    bodyEl.hidden = !bodyEl.hidden;
+    const arrow = headerEl?.querySelector('.detail-collapse-arrow');
+    if (arrow) {
+        arrow.textContent = bodyEl.hidden ? '▶' : '▼';
+        arrow.setAttribute('aria-label', bodyEl.hidden ? 'Expand' : 'Collapse');
+    }
+}
+
 function closeCatalogInstallConfirmModal() {
     const modal = document.getElementById('catalogInstallConfirmModal');
     if (modal) modal.style.display = 'none';
@@ -1210,8 +1223,11 @@ async function showCatalogDetail(itemId) {
   </section>
 
   <section class="detail-section">
-    <h2>Details</h2>
-    <div class="detail-manual">${contentHtml}</div>
+    <h2 class="detail-collapsible-header" onclick="toggleDetailSection('detailContentBody', this)">
+        <button type="button" class="detail-collapse-arrow" aria-label="Expand">▶</button>
+        Details
+    </h2>
+    <div class="detail-manual" id="detailContentBody" hidden>${contentHtml}</div>
   </section>
 </div>`;
     } catch (err) {
