@@ -154,28 +154,95 @@
             </div>
         </section>
 
-        <section id="skillsPage" class="page catalog-page" data-kind="skills" data-title="Skills">
-            <div class="page-header"><h1>Skills</h1><button class="btn btn-primary" onclick="openPublishForKind('skills')">+ Add Skill</button></div>
-            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="skills" placeholder="Search skills"></div>
+        <section id="skillsPage" class="page catalog-page scheduler-page" data-kind="skills" data-title="Skills">
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">🧩</div>
+                <div class="scheduler-hero-text">
+                    <h1>Skills</h1>
+                    <p class="scheduler-hero-subtitle">Reusable, domain-specific instructions your agents can load on demand.</p>
+                </div>
+                <button class="btn btn-primary scheduler-add-btn" onclick="openPublishForKind('skills')">+ Add Skill</button>
+            </div>
+            <div class="scheduler-toolbar">
+                <input type="search" class="catalog-search scheduler-search" data-kind="skills" placeholder="Search skills...">
+                <div class="scheduler-filter-wrap">
+                    <span class="scheduler-filter-icon" title="Project filter">📁</span>
+                    <select id="skillsProjectFilter" class="scheduler-project-filter" onchange="onCatalogProjectFilterChange('skills', this.value)">
+                        <option value="">All Projects</option>
+                    </select>
+                    <button type="button" id="skillsProjectFilterClear" class="scheduler-filter-clear" onclick="onCatalogProjectFilterChange('skills', '')" hidden title="Clear filter">✕</button>
+                </div>
+                <span id="skillsResultsCount" class="scheduler-results-count"></span>
+            </div>
             <div id="skillsCatalogList" class="agents-grid"></div>
         </section>
 
-        <section id="scriptsPage" class="page catalog-page" data-kind="scripts" data-title="Scripts">
-            <div class="page-header"><h1>Scripts</h1><button class="btn btn-primary" disabled title="Script uploads are temporarily disabled for security review">+ Add Script</button></div>
-            <p style="color:var(--text-muted);font-size:0.85rem;margin:-0.5rem 0 0.75rem">Script uploads are temporarily disabled while we roll out stronger content scanning. Need to publish a script? Please contact the AI community for help.</p>
-            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="scripts" placeholder="Search scripts"></div>
+        <section id="scriptsPage" class="page catalog-page scheduler-page" data-kind="scripts" data-title="Scripts">
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">📜</div>
+                <div class="scheduler-hero-text">
+                    <h1>Scripts</h1>
+                    <p class="scheduler-hero-subtitle">Script uploads are temporarily disabled while we roll out stronger content scanning. Need to publish a script? Please contact the AI community for help.</p>
+                </div>
+                <button class="btn btn-primary scheduler-add-btn" disabled title="Script uploads are temporarily disabled for security review">+ Add Script</button>
+            </div>
+            <div class="scheduler-toolbar">
+                <input type="search" class="catalog-search scheduler-search" data-kind="scripts" placeholder="Search scripts...">
+                <div class="scheduler-filter-wrap">
+                    <span class="scheduler-filter-icon" title="Project filter">📁</span>
+                    <select id="scriptsProjectFilter" class="scheduler-project-filter" onchange="onCatalogProjectFilterChange('scripts', this.value)">
+                        <option value="">All Projects</option>
+                    </select>
+                    <button type="button" id="scriptsProjectFilterClear" class="scheduler-filter-clear" onclick="onCatalogProjectFilterChange('scripts', '')" hidden title="Clear filter">✕</button>
+                </div>
+                <span id="scriptsResultsCount" class="scheduler-results-count"></span>
+            </div>
             <div id="scriptsCatalogList" class="agents-grid"></div>
         </section>
 
-        <section id="mcpServersPage" class="page catalog-page" data-kind="mcp-servers" data-title="MCP-servers">
-            <div class="page-header"><h1>MCP-servers</h1><button class="btn btn-primary" onclick="openPublishForKind('mcp-servers')">+ Add Server</button></div>
-            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="mcp-servers" placeholder="Search MCP servers"></div>
+        <section id="mcpServersPage" class="page catalog-page scheduler-page" data-kind="mcp-servers" data-title="MCP-servers">
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">🔌</div>
+                <div class="scheduler-hero-text">
+                    <h1>MCP-servers</h1>
+                    <p class="scheduler-hero-subtitle">Model Context Protocol servers your agents can connect to for extra tools and data sources.</p>
+                </div>
+                <button class="btn btn-primary scheduler-add-btn" onclick="openPublishForKind('mcp-servers')">+ Add Server</button>
+            </div>
+            <div class="scheduler-toolbar">
+                <input type="search" class="catalog-search scheduler-search" data-kind="mcp-servers" placeholder="Search MCP servers...">
+                <div class="scheduler-filter-wrap">
+                    <span class="scheduler-filter-icon" title="Project filter">📁</span>
+                    <select id="mcpServersProjectFilter" class="scheduler-project-filter" onchange="onCatalogProjectFilterChange('mcp-servers', this.value)">
+                        <option value="">All Projects</option>
+                    </select>
+                    <button type="button" id="mcpServersProjectFilterClear" class="scheduler-filter-clear" onclick="onCatalogProjectFilterChange('mcp-servers', '')" hidden title="Clear filter">✕</button>
+                </div>
+                <span id="mcpServersResultsCount" class="scheduler-results-count"></span>
+            </div>
             <div id="mcpServersCatalogList" class="agents-grid"></div>
         </section>
 
-        <section id="hooksPage" class="page catalog-page" data-kind="hooks" data-title="Hooks">
-            <div class="page-header"><h1>Hooks</h1><button class="btn btn-primary" onclick="openPublishForKind('hooks')">+ Add Hook</button></div>
-            <div class="catalog-toolbar"><input type="search" class="catalog-search" data-kind="hooks" placeholder="Search hooks"></div>
+        <section id="hooksPage" class="page catalog-page scheduler-page" data-kind="hooks" data-title="Hooks">
+            <div class="scheduler-hero">
+                <div class="scheduler-hero-icon">🪝</div>
+                <div class="scheduler-hero-text">
+                    <h1>Hooks</h1>
+                    <p class="scheduler-hero-subtitle">Event-triggered automations that run at key points in an agent's workflow.</p>
+                </div>
+                <button class="btn btn-primary scheduler-add-btn" onclick="openPublishForKind('hooks')">+ Add Hook</button>
+            </div>
+            <div class="scheduler-toolbar">
+                <input type="search" class="catalog-search scheduler-search" data-kind="hooks" placeholder="Search hooks...">
+                <div class="scheduler-filter-wrap">
+                    <span class="scheduler-filter-icon" title="Project filter">📁</span>
+                    <select id="hooksProjectFilter" class="scheduler-project-filter" onchange="onCatalogProjectFilterChange('hooks', this.value)">
+                        <option value="">All Projects</option>
+                    </select>
+                    <button type="button" id="hooksProjectFilterClear" class="scheduler-filter-clear" onclick="onCatalogProjectFilterChange('hooks', '')" hidden title="Clear filter">✕</button>
+                </div>
+                <span id="hooksResultsCount" class="scheduler-results-count"></span>
+            </div>
             <div id="hooksCatalogList" class="agents-grid"></div>
         </section>
 
@@ -192,10 +259,10 @@
                 <input type="search" class="catalog-search scheduler-search" data-kind="schedulers" placeholder="Search schedulers...">
                 <div class="scheduler-filter-wrap">
                     <span class="scheduler-filter-icon" title="Project filter">📁</span>
-                    <select id="schedulerProjectFilter" class="scheduler-project-filter" onchange="onSchedulerProjectFilterChange(this.value)">
+                    <select id="schedulerProjectFilter" class="scheduler-project-filter" onchange="onCatalogProjectFilterChange('schedulers', this.value)">
                         <option value="">All Projects</option>
                     </select>
-                    <button type="button" id="schedulerProjectFilterClear" class="scheduler-filter-clear" onclick="onSchedulerProjectFilterChange('')" hidden title="Clear filter">✕</button>
+                    <button type="button" id="schedulerProjectFilterClear" class="scheduler-filter-clear" onclick="onCatalogProjectFilterChange('schedulers', '')" hidden title="Clear filter">✕</button>
                 </div>
                 <span id="schedulerResultsCount" class="scheduler-results-count"></span>
             </div>

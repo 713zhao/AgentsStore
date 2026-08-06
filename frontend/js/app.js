@@ -465,6 +465,16 @@ const CATALOG_LIST_BY_KIND = {
     'schedulers': 'schedulersCatalogList',
 };
 
+// Project filter select / clear button / results-count element ids per catalog kind
+// (each catalog page follows the same hero+toolbar design as Schedulers/Jobs).
+const CATALOG_FILTER_IDS_BY_KIND = {
+    'skills': { select: 'skillsProjectFilter', clear: 'skillsProjectFilterClear', count: 'skillsResultsCount' },
+    'scripts': { select: 'scriptsProjectFilter', clear: 'scriptsProjectFilterClear', count: 'scriptsResultsCount' },
+    'mcp-servers': { select: 'mcpServersProjectFilter', clear: 'mcpServersProjectFilterClear', count: 'mcpServersResultsCount' },
+    'hooks': { select: 'hooksProjectFilter', clear: 'hooksProjectFilterClear', count: 'hooksResultsCount' },
+    'schedulers': { select: 'schedulerProjectFilter', clear: 'schedulerProjectFilterClear', count: 'schedulerResultsCount' },
+};
+
 async function loadCatalogItems(kind) {
     const listId = CATALOG_LIST_BY_KIND[kind];
     const list = document.getElementById(listId);
@@ -478,79 +488,82 @@ async function loadCatalogItems(kind) {
 
     try {
         const data = await api.get(`/catalog/${encodeURIComponent(kind)}?${params.toString()}`);
-        const items = data.items || [];
-        if (kind === 'schedulers') {
-            _schedulerItemsRaw = items;
-            loadSchedulerProjectsFilter();
-            renderSchedulerFilteredList();
-            return;
-        }
-        if (!items.length) {
-            list.innerHTML = '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching items were found in the indexed catalog branches.</p></div>';
-            return;
-        }
-        list.innerHTML = items.map(renderCatalogItem).join('');
+        _catalogItemsRaw[kind] = data.items || [];
+        loadCatalogProjectsFilter(kind);
+        renderCatalogFilteredList(kind);
     } catch (error) {
         list.innerHTML = `<p class="error-message">Failed to load ${escapeHtml(kind)}: ${escapeHtml(error.message)}</p>`;
     }
 }
 
 // ============================================================
-// Schedulers page: Project grouping + freeform category tags
+// Catalog pages: Project grouping + freeform category tags, shared across every kind
 // (per-item "project"/"tags" set via PUT /catalog/{id}, any owner allowed —
 // distinct from the unrelated `projects/<name>` git-branch feature above.)
 // ============================================================
 
-let _schedulerItemsRaw = [];
-let _selectedSchedulerProject = '';
+const _catalogItemsRaw = {};
+const _selectedCatalogProject = {};
+const CATALOG_ITEM_NOUN_BY_KIND = {
+    'schedulers': 'task',
+    'skills': 'skill',
+    'scripts': 'script',
+    'mcp-servers': 'server',
+    'hooks': 'hook',
+};
 
-function onSchedulerProjectFilterChange(project) {
-    _selectedSchedulerProject = project;
-    const select = document.getElementById('schedulerProjectFilter');
+function onCatalogProjectFilterChange(kind, project) {
+    _selectedCatalogProject[kind] = project;
+    const ids = CATALOG_FILTER_IDS_BY_KIND[kind];
+    const select = ids ? document.getElementById(ids.select) : null;
     if (select) select.value = project;
-    const clearBtn = document.getElementById('schedulerProjectFilterClear');
+    const clearBtn = ids ? document.getElementById(ids.clear) : null;
     if (clearBtn) clearBtn.hidden = !project;
-    renderSchedulerFilteredList();
+    renderCatalogFilteredList(kind);
 }
 
-function renderSchedulerFilteredList() {
-    const list = document.getElementById('schedulersCatalogList');
+function renderCatalogFilteredList(kind) {
+    const listId = CATALOG_LIST_BY_KIND[kind];
+    const list = document.getElementById(listId);
     if (!list) return;
-    const items = _selectedSchedulerProject
-        ? _schedulerItemsRaw.filter((i) => (i.project || '') === _selectedSchedulerProject)
-        : _schedulerItemsRaw;
-    const countEl = document.getElementById('schedulerResultsCount');
+    const rawItems = _catalogItemsRaw[kind] || [];
+    const selectedProject = _selectedCatalogProject[kind] || '';
+    const items = selectedProject ? rawItems.filter((i) => (i.project || '') === selectedProject) : rawItems;
+    const ids = CATALOG_FILTER_IDS_BY_KIND[kind];
+    const countEl = ids ? document.getElementById(ids.count) : null;
+    const noun = CATALOG_ITEM_NOUN_BY_KIND[kind] || 'item';
     if (countEl) {
-        countEl.textContent = _selectedSchedulerProject
-            ? `${items.length} of ${_schedulerItemsRaw.length} task${_schedulerItemsRaw.length === 1 ? '' : 's'}`
-            : `${items.length} task${items.length === 1 ? '' : 's'}`;
+        countEl.textContent = selectedProject
+            ? `${items.length} of ${rawItems.length} ${noun}${rawItems.length === 1 ? '' : 's'}`
+            : `${items.length} ${noun}${items.length === 1 ? '' : 's'}`;
     }
     if (!items.length) {
-        list.innerHTML = _selectedSchedulerProject
-            ? '<div class="empty-state catalog-empty"><h3>No tasks in this project</h3><p>No scheduler task is currently assigned to this project.</p></div>'
-            : '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching scheduler tasks were found.</p></div>';
+        list.innerHTML = selectedProject
+            ? `<div class="empty-state catalog-empty"><h3>No ${noun}s in this project</h3><p>No ${noun} is currently assigned to this project.</p></div>`
+            : '<div class="empty-state catalog-empty"><h3>No items found</h3><p>No matching items were found in the indexed catalog branches.</p></div>';
         return;
     }
-    list.innerHTML = items.map(renderSchedulerItem).join('');
+    list.innerHTML = items.map(renderCatalogItemWithBadges).join('');
 }
 
-async function loadSchedulerProjectsFilter() {
-    const select = document.getElementById('schedulerProjectFilter');
+async function loadCatalogProjectsFilter(kind) {
+    const ids = CATALOG_FILTER_IDS_BY_KIND[kind];
+    const select = ids ? document.getElementById(ids.select) : null;
     if (!select) return;
     try {
-        const data = await api.get('/catalog/schedulers/task-projects');
+        const data = await api.get(`/catalog/${encodeURIComponent(kind)}/task-projects`);
         const projects = data.projects || [];
         const current = select.value;
         select.innerHTML = '<option value="">All Projects</option>' +
             projects.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
         if (current && projects.includes(current)) select.value = current;
-        else _selectedSchedulerProject = '';
+        else _selectedCatalogProject[kind] = '';
     } catch (error) {
-        console.warn('Could not load scheduler task-projects:', error);
+        console.warn(`Could not load ${kind} task-projects:`, error);
     }
 }
 
-function renderSchedulerItem(item) {
+function renderCatalogItemWithBadges(item) {
     const base = renderCatalogItem(item);
     const projectBadge = item.project ? `<span class="scheduler-project-badge">📁 ${escapeHtml(item.project)}</span>` : '';
     const tagBadges = (item.tags || []).map((t) => `<span class="scheduler-tag-badge">${escapeHtml(t)}</span>`).join('');
@@ -1273,9 +1286,11 @@ async function deleteCatalogItem(itemId, itemName) {
             throw new Error(typeof detail === 'string' ? detail : JSON.stringify(detail));
         }
         showNotification(`Deleted "${itemName || 'item'}".`, 'success');
-        // Instantly drop it from the cached scheduler list too (belt-and-braces alongside
-        // navigateTo's own fresh refetch below) so it can never appear to linger.
-        _schedulerItemsRaw = _schedulerItemsRaw.filter((i) => String(i.id) !== String(itemId));
+        // Instantly drop it from whichever cached catalog list it belonged to too
+        // (belt-and-braces alongside navigateTo's own fresh refetch below).
+        for (const kind of Object.keys(_catalogItemsRaw)) {
+            _catalogItemsRaw[kind] = _catalogItemsRaw[kind].filter((i) => String(i.id) !== String(itemId));
+        }
         navigateTo(_detailBackTarget || 'discoverPage');
     } catch (err) {
         showNotification('Delete failed: ' + err.message, 'error');
@@ -1327,7 +1342,6 @@ function _showCatalogEditModal(item) {
     // Scheduler tasks: the owner may edit name/description themselves (mirrors the backend's
     // own `can_edit_name_description` in catalog.py) — content/category/authors stay admin-only.
     const canEditNameDescription = adminMode || item.kind === 'schedulers';
-    const isScheduler = item.kind === 'schedulers';
     document.getElementById('catalogEditName').value = item.name || '';
     document.getElementById('catalogEditDescription').value = item.description || '';
     setDescriptionMode('catalogEditDescription', 'write');
@@ -1348,30 +1362,28 @@ function _showCatalogEditModal(item) {
         const el = document.getElementById(id);
         if (el) el.disabled = !adminMode;
     });
-    // Schedulers have their own freeform, owner-editable Project + Category/Tags rows —
-    // hide the single admin-only Category field there entirely (not the same feature).
+    // Every kind now has its own freeform, owner-editable Project + Category/Tags rows —
+    // hide the single admin-only Category field for non-admins entirely (not the same feature).
     const categoryGroup = document.getElementById('catalogEditCategoryGroup');
-    if (categoryGroup) categoryGroup.style.display = (isScheduler && !adminMode) ? 'none' : '';
+    if (categoryGroup) categoryGroup.style.display = adminMode ? '' : 'none';
 
     const projectGroup = document.getElementById('catalogEditProjectGroup');
     const tagsGroup = document.getElementById('catalogEditTagsGroup');
-    if (projectGroup) projectGroup.style.display = isScheduler ? '' : 'none';
-    if (tagsGroup) tagsGroup.style.display = isScheduler ? '' : 'none';
-    if (isScheduler) {
-        const projectEl = document.getElementById('catalogEditProject');
-        const tagsEl = document.getElementById('catalogEditTags');
-        if (projectEl) projectEl.value = item.project || '';
-        if (tagsEl) tagsEl.value = (item.tags || []).join(', ');
-        Promise.all([
-            api.get('/catalog/schedulers/task-projects').catch(() => ({ projects: [] })),
-            api.get('/catalog/schedulers/task-tags').catch(() => ({ tags: [] })),
-        ]).then(([projectData, tagData]) => {
-            const projectDatalist = document.getElementById('catalogEditProjectDatalist');
-            if (projectDatalist) projectDatalist.innerHTML = (projectData.projects || []).map((p) => `<option value="${escapeHtml(p)}">`).join('');
-            const tagsDatalist = document.getElementById('catalogEditTagsDatalist');
-            if (tagsDatalist) tagsDatalist.innerHTML = (tagData.tags || []).map((t) => `<option value="${escapeHtml(t)}">`).join('');
-        });
-    }
+    if (projectGroup) projectGroup.style.display = '';
+    if (tagsGroup) tagsGroup.style.display = '';
+    const projectEl = document.getElementById('catalogEditProject');
+    const tagsEl = document.getElementById('catalogEditTags');
+    if (projectEl) projectEl.value = item.project || '';
+    if (tagsEl) tagsEl.value = (item.tags || []).join(', ');
+    Promise.all([
+        api.get(`/catalog/${encodeURIComponent(item.kind)}/task-projects`).catch(() => ({ projects: [] })),
+        api.get(`/catalog/${encodeURIComponent(item.kind)}/task-tags`).catch(() => ({ tags: [] })),
+    ]).then(([projectData, tagData]) => {
+        const projectDatalist = document.getElementById('catalogEditProjectDatalist');
+        if (projectDatalist) projectDatalist.innerHTML = (projectData.projects || []).map((p) => `<option value="${escapeHtml(p)}">`).join('');
+        const tagsDatalist = document.getElementById('catalogEditTagsDatalist');
+        if (tagsDatalist) tagsDatalist.innerHTML = (tagData.tags || []).map((t) => `<option value="${escapeHtml(t)}">`).join('');
+    });
 
     const aiBtn = document.getElementById('catalogEditAiBtn');
     if (aiBtn) aiBtn.style.display = adminMode ? 'inline-flex' : 'none';
@@ -1464,12 +1476,9 @@ async function submitCatalogEdit(evt) {
     const maturityStatus = (document.getElementById('catalogEditMaturityStatus') || {}).value || 'new';
     const contributors = authorsRaw.split(',').map(s => s.trim()).filter(Boolean);
     const payload = { name, description, content, category: category.trim(), contributors, maturity_status: maturityStatus };
-    // Project/tags only apply to (and are only shown for) scheduler tasks — omit them
-    // entirely for other kinds so an empty hidden field can't wipe out existing tags.
-    if (_editingCatalogItem.kind === 'schedulers') {
-        payload.project = (document.getElementById('catalogEditProject') || {}).value?.trim() || '';
-        payload.tags = ((document.getElementById('catalogEditTags') || {}).value || '').split(',').map(s => s.trim()).filter(Boolean);
-    }
+    // Project/tags: now shown (and thus always safe to include) for every kind's Edit modal.
+    payload.project = (document.getElementById('catalogEditProject') || {}).value?.trim() || '';
+    payload.tags = ((document.getElementById('catalogEditTags') || {}).value || '').split(',').map(s => s.trim()).filter(Boolean);
     const saveBtn = document.getElementById('catalogEditSaveBtn');
     if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
     try {
