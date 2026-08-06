@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Statistics — UX Agents Store</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🤖</text></svg>">
+    <link rel="stylesheet" href="../styles.css">
+    <style>
+        .stats-page-container {
+            max-width: 860px;
+            margin: 3rem auto;
+            padding: 0 1.5rem;
+        }
+        .stats-section {
+            margin-top: 2.5rem;
+        }
+        .stats-big-numbers {
+            display: flex;
+            gap: 1.5rem;
+            flex-wrap: wrap;
+            margin: 1rem 0 1.5rem;
+        }
+        .stats-big-number {
+            flex: 1 1 180px;
+            background: var(--surface, #f8fafc);
+            border: 1px solid var(--border, #e2e8f0);
+            border-radius: 10px;
+            padding: 1rem 1.2rem;
+        }
+        .stats-big-number .value {
+            font-size: 1.8rem;
+            font-weight: 700;
+            color: var(--primary, #4a90d9);
+        }
+        .stats-big-number .label {
+            font-size: 0.85rem;
+            color: var(--text-muted, #64748b);
+            margin-top: 0.2rem;
+        }
+        .stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 1rem;
+            font-size: 0.95rem;
+        }
+        .stats-table th, .stats-table td {
+            text-align: left;
+            padding: 0.55rem 0.8rem;
+            border-bottom: 1px solid var(--border, #e2e8f0);
+        }
+        .stats-table th { font-weight: 600; }
+        .stats-table a { color: var(--primary, #4a90d9); text-decoration: underline; }
+        .stats-back-link { font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+<div class="stats-page-container">
+    <p class="stats-back-link"><a href="/index.html">&larr; Back to store</a></p>
+    <h1 style="margin-bottom:0.2rem">📊 Statistics</h1>
+    <p style="color:var(--text-muted);margin-top:0">AAP extension downloads and agent usage across the store.</p>
+
+    <section class="stats-section">
+        <h2>AAP Extension Downloads</h2>
+        <div class="stats-big-numbers">
+            <div class="stats-big-number">
+                <div class="value" id="uniqueDownloadsValue">—</div>
+                <div class="label">Unique downloads</div>
+            </div>
+            <div class="stats-big-number">
+                <div class="value" id="totalDownloadsValue">—</div>
+                <div class="label">Total download events</div>
+            </div>
+        </div>
+        <div id="downloadsBody">Loading…</div>
+    </section>
+
+    <section class="stats-section">
+        <h2>Agent Usage</h2>
+        <p style="color:var(--text-muted);margin-top:0">Total time spent and AI credits used per agent, summed across every user.</p>
+        <div class="stats-big-numbers">
+            <div class="stats-big-number">
+                <div class="value" id="totalUsageTimeValue">—</div>
+                <div class="label">Total time used</div>
+            </div>
+            <div class="stats-big-number">
+                <div class="value" id="totalUsageCreditsValue">—</div>
+                <div class="label">Total credits spent</div>
+            </div>
+            <div class="stats-big-number">
+                <div class="value" id="totalUsageSessionsValue">—</div>
+                <div class="label">Total sessions</div>
+            </div>
+        </div>
+        <div id="usageBody">Loading…</div>
+    </section>
+
+    <section class="stats-section" id="myUsageSection" style="display:none">
+        <h2>Your Usage</h2>
+        <p style="color:var(--text-muted);margin-top:0">Only visible to you — usage reported while signed in to your account.</p>
+        <div id="myUsageBody">Loading…</div>
+    </section>
+</div>
+
+<script src="../js/auth.js"></script>
+<script>
+const API_BASE = `http://${window.location.hostname}:8001/api`;
+
+function formatDuration(totalSeconds) {
+    const s = Math.max(0, Math.round(totalSeconds || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m`;
+    return `${s}s`;
+}
+
+function formatCredits(credits) {
+    return (credits || 0).toFixed(2);
+}
+
+function renderUsageTable(agents) {
+    if (!agents.length) return 'No agent usage recorded yet.';
+    const rows = agents.map(a => `
+        <tr>
+            <td>${a.agent_name}</td>
+            <td>${formatDuration(a.total_seconds)}</td>
+            <td>${formatCredits(a.total_credits)}</td>
+            <td>${a.session_count}</td>
+        </tr>`).join('');
+    return `
+        <table class="stats-table">
+            <thead><tr><th>Agent</th><th>Total time</th><th>Total credits</th><th>Sessions</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>`;
+}
+
+async function loadDownloadStats() {
+    const body = document.getElementById('downloadsBody');
+    try {
+        const res = await fetch(`${API_BASE}/extension-downloads`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        document.getElementById('uniqueDownloadsValue').textContent = data.unique_downloads ?? 0;
+        document.getElementById('totalDownloadsValue').textContent = data.total ?? 0;
+
+        const entries = Object.entries(data.versions || {})
+            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }));
+        if (!entries.length) {
+            body.textContent = 'No downloads recorded yet.';
+            return;
+        }
+        const rows = entries.map(([version, stats]) => `
+            <tr>
+                <td><a href="/downloads/aap-${version}.vsix" download="aap-${version}.vsix">v${version}</a></td>
+                <td>${stats.count} download${stats.count === 1 ? '' : 's'}</td>
+                <td>${stats.last_downloaded ? new Date(stats.last_downloaded).toLocaleString() : '—'}</td>
+            </tr>`).join('');
+        body.innerHTML = `
+            <table class="stats-table">
+                <thead><tr><th>Version</th><th>Downloads</th><th>Last downloaded</th></tr></thead>
+                <tbody>${rows}</tbody>
+            </table>`;
+    } catch (e) {
+        console.warn('Could not load download stats:', e);
+        body.textContent = '⚠️ Could not load download stats.';
+    }
+}
+
+async function loadAgentUsageSummary() {
+    const body = document.getElementById('usageBody');
+    try {
+        const res = await fetch(`${API_BASE}/agent-usage/summary`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        document.getElementById('totalUsageTimeValue').textContent = formatDuration(data.total_seconds);
+        document.getElementById('totalUsageCreditsValue').textContent = formatCredits(data.total_credits);
+        document.getElementById('totalUsageSessionsValue').textContent = data.total_sessions ?? 0;
+        body.innerHTML = renderUsageTable(data.agents || []);
+    } catch (e) {
+        console.warn('Could not load agent usage stats:', e);
+        body.textContent = '⚠️ Could not load agent usage stats.';
+    }
+}
+
+async function loadMyUsage() {
+    if (!window.AuthService || !window.AuthService.isAuthenticated()) return;
+    const section = document.getElementById('myUsageSection');
+    const body = document.getElementById('myUsageBody');
+    section.style.display = 'block';
+    try {
+        const res = await fetch(`${API_BASE}/agent-usage/me`, {
+            headers: { Authorization: `Bearer ${window.AuthService.getToken()}` },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        body.innerHTML = renderUsageTable(data.agents || []);
+    } catch (e) {
+        console.warn('Could not load your usage stats:', e);
+        body.textContent = '⚠️ Could not load your usage stats.';
+    }
+}
+
+loadDownloadStats();
+loadAgentUsageSummary();
+loadMyUsage();
+</script>
+</body>
+</html>

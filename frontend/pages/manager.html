@@ -213,6 +213,7 @@
     </div>
 </div>
 
+<script src="../js/client-id.js"></script>
 <script src="../js/auth.js"></script>
 <script src="../js/agent-list.js"></script>
 <script src="../js/upload.js"></script>
@@ -277,7 +278,7 @@ function recordExtensionDownload(version) {
     fetch(`${_aapApiBase}/extension-downloads`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ version }),
+        body: JSON.stringify({ version, client_id: getAapClientId() }),
         keepalive: true,
     }).then(() => updateMotivationMessage()).catch((e) => console.warn('Could not record extension download:', e));
 }

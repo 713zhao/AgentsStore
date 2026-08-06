@@ -1,0 +1,127 @@
+"""
+Agent usage stats — records how long/how many credits a custom chat agent
+(e.g. "Router", "GTest") was used for, reported by the AAP VS Code extension
+at the end of each chat session:
+
+  POST /api/agent-usage          - record one usage session
+  GET  /api/agent-usage/summary  - public per-agent totals (everyone, summed)
+  GET  /api/agent-usage/me       - the calling (authenticated) user's own per-agent totals
+"""
+import uuid
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select, func
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ...database import get_db
+from ...models import AgentUsageEvent
+from ...security.jwt_handler import decode_access_token
+
+router = APIRouter()
+
+
+def _optional_user_id(request: Request) -> Optional[uuid.UUID]:
+    """Best-effort JWT decode — usage is recorded whether or not the AAP install has an AgentStore account linked, so a missing/invalid token is not an error here (unlike the other routes' `_require_user_id`)."""
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return None
+    try:
+        payload = decode_access_token(auth.split(" ", 1)[1])
+        sub = payload.get("sub")
+        return uuid.UUID(sub) if sub else None
+    except Exception:
+        return None
+
+
+def _require_user_id(request: Request) -> uuid.UUID:
+    user_id = _optional_user_id(request)
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user_id
+
+
+class RecordAgentUsageRequest(BaseModel):
+    agent_name: str = Field(..., min_length=1, max_length=255)
+    duration_seconds: int = Field(..., ge=0)
+    credits: float = Field(0, ge=0)
+    credit_source: str = Field("estimated", pattern="^(estimated|copilot_premium)$")
+
+
+class AgentUsageTotals(BaseModel):
+    agent_name: str
+    total_seconds: int
+    total_credits: float
+    session_count: int
+
+
+@router.post("/", status_code=status.HTTP_201_CREATED)
+async def record_agent_usage(
+    body: RecordAgentUsageRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+):
+    """Records one usage session for an agent. Never requires authentication — an Authorization header is honored (attributing the session to that user) if present, but its absence just means the session is counted anonymously in the public totals."""
+    if db is None:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Statistics storage is not available (json storage_backend has no DB).")
+    user_id = _optional_user_id(request)
+    event = AgentUsageEvent(
+        user_id=user_id,
+        agent_name=body.agent_name.strip(),
+        duration_seconds=body.duration_seconds,
+        credits=body.credits,
+        credit_source=body.credit_source,
+    )
+    db.add(event)
+    await db.commit()
+    return {"recorded": True}
+
+
+async def _aggregate(db: AsyncSession, user_id: Optional[uuid.UUID]) -> list[AgentUsageTotals]:
+    query = select(
+        AgentUsageEvent.agent_name,
+        func.sum(AgentUsageEvent.duration_seconds).label("total_seconds"),
+        func.sum(AgentUsageEvent.credits).label("total_credits"),
+        func.count(AgentUsageEvent.id).label("session_count"),
+    ).group_by(AgentUsageEvent.agent_name)
+    if user_id is not None:
+        query = query.where(AgentUsageEvent.user_id == user_id)
+    result = await db.execute(query.order_by(func.sum(AgentUsageEvent.duration_seconds).desc()))
+    return [
+        AgentUsageTotals(
+            agent_name=row.agent_name,
+            total_seconds=int(row.total_seconds or 0),
+            total_credits=float(row.total_credits or 0),
+            session_count=int(row.session_count or 0),
+        )
+        for row in result.all()
+    ]
+
+
+@router.get("/summary")
+async def get_agent_usage_summary(db: AsyncSession = Depends(get_db)):
+    """Public: per-agent totals summed across every user (anonymous + linked accounts alike)."""
+    if db is None:
+        return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0}
+    agents = await _aggregate(db, user_id=None)
+    return {
+        "agents": [a.model_dump() for a in agents],
+        "total_seconds": sum(a.total_seconds for a in agents),
+        "total_credits": sum(a.total_credits for a in agents),
+        "total_sessions": sum(a.session_count for a in agents),
+    }
+
+
+@router.get("/me")
+async def get_my_agent_usage(request: Request, db: AsyncSession = Depends(get_db)):
+    """Requires authentication. Returns only the calling user's own per-agent usage — never shown to other users."""
+    user_id = _require_user_id(request)
+    if db is None:
+        return {"agents": []}
+    agents = await _aggregate(db, user_id=user_id)
+    return {"agents": [a.model_dump() for a in agents]}

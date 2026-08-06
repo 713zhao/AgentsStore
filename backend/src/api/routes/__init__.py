@@ -87,3 +87,14 @@ def include_routes():
         print("[Routes] ✓ Extension routes registered")
     except ImportError as e:
         print(f"[Routes] ✗ Failed to import extension routes: {e}")
+
+    # Import agent usage stats routes (reported by the AAP extension; backs
+    # the store's Statistics page)
+    try:
+        from .agent_usage import router as agent_usage_routes
+        api_router.include_router(agent_usage_routes, prefix="/agent-usage", tags=["Statistics"])
+        print("[Routes] ✓ Agent usage routes registered")
+    except Exception as e:
+        print(f"[Routes] ✗ Failed to import agent usage routes: {e}")
+        import traceback
+        traceback.print_exc()

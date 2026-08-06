@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, String, Boolean, Integer, Text, DateTime,
-    ForeignKey, UniqueConstraint, Uuid
+    ForeignKey, UniqueConstraint, Uuid, Float
 )
 from sqlalchemy.orm import relationship
 from ..database import Base
@@ -232,3 +232,24 @@ class PasswordResetToken(Base):
 
     def __repr__(self):
         return f"<PasswordResetToken user={self.user_id}>"
+
+
+class AgentUsageEvent(Base):
+    """
+    One reported usage session for a custom chat agent (e.g. "Router", "GTest"),
+    sent by the AAP VS Code extension. `user_id` is only set when the reporting
+    AAP install has an AgentStore account linked — otherwise the session still
+    counts toward the agent's public aggregate totals, just anonymously.
+    """
+    __tablename__ = "agent_usage_events"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    agent_name = Column(String(255), nullable=False, index=True)
+    duration_seconds = Column(Integer, nullable=False, default=0)
+    credits = Column(Float, nullable=False, default=0)
+    credit_source = Column(String(20), nullable=False, default="estimated")  # "estimated" | "copilot_premium"
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
+
+    def __repr__(self):
+        return f"<AgentUsageEvent {self.agent_name} user={self.user_id}>"
