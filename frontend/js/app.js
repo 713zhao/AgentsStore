@@ -1314,6 +1314,7 @@ function _showCatalogEditModal(item) {
     const isScheduler = item.kind === 'schedulers';
     document.getElementById('catalogEditName').value = item.name || '';
     document.getElementById('catalogEditDescription').value = item.description || '';
+    setDescriptionMode('catalogEditDescription', 'write');
     document.getElementById('catalogEditContent').value = item.content || '';
     const catEl = document.getElementById('catalogEditCategory');
     if (catEl) catEl.value = item.category || '';
@@ -1368,6 +1369,11 @@ function _showCatalogEditModal(item) {
 function formatDescriptionField(textareaId, kind) {
     const el = document.getElementById(textareaId);
     if (!el) return;
+    if (kind === 'autoformat') {
+        el.value = autoFormatDescription(el.value);
+        el.focus();
+        return;
+    }
     const start = el.selectionStart, end = el.selectionEnd;
     const selected = el.value.slice(start, end);
     let insertion;
@@ -1381,6 +1387,36 @@ function formatDescriptionField(textareaId, kind) {
     el.focus();
     el.selectionStart = start;
     el.selectionEnd = start + insertion.length;
+}
+
+/** Reformats a messy, single-paragraph "intro - Item A - Item B - Item C" description
+ * (common shape for AI-generated summaries, e.g. of AAP scheduler task steps) into a proper
+ * intro paragraph + bullet list. Splits only on " - " immediately before a capitalized word,
+ * so it doesn't break on em-dashes ("—") or hyphenated words within an item. Returns the
+ * original text unchanged if fewer than 2 list-like segments are found. */
+function autoFormatDescription(text) {
+    const trimmed = (text || '').trim();
+    const parts = trimmed.split(/\s+-\s+(?=[A-Z])/).map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2) return text;
+    const [intro, ...items] = parts;
+    return [intro, '', ...items.map((item) => `- ${item}`)].join('\n');
+}
+
+/** Toggles a description field between its raw "Write" textarea and a rendered "Preview" —
+ * ids are derived from the textarea's own id (e.g. catalogEditDescription ->
+ * catalogEditDescriptionPreview / catalogEditWriteTab / catalogEditPreviewTab). */
+function setDescriptionMode(textareaId, mode) {
+    const textarea = document.getElementById(textareaId);
+    const preview = document.getElementById(`${textareaId}Preview`);
+    const writeTab = document.getElementById(textareaId.replace('Description', 'WriteTab'));
+    const previewTab = document.getElementById(textareaId.replace('Description', 'PreviewTab'));
+    if (!textarea || !preview) return;
+    const isPreview = mode === 'preview';
+    textarea.hidden = isPreview;
+    preview.hidden = !isPreview;
+    if (isPreview) preview.innerHTML = _renderMarkdownInSpa(textarea.value || '');
+    if (writeTab) writeTab.classList.toggle('active', !isPreview);
+    if (previewTab) previewTab.classList.toggle('active', isPreview);
 }
 
 /** Convert a contributors array (strings or {name}) into a comma-separated string. */

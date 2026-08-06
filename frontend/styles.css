@@ -1424,10 +1424,50 @@ body {
 
 .desc-format-toolbar {
     display: flex;
+    align-items: center;
     gap: 6px;
     margin-bottom: 6px;
+    flex-wrap: wrap;
 }
 .desc-format-toolbar .btn { padding: 0.2rem 0.55rem; font-size: 0.8rem; }
+
+.desc-mode-toggle {
+    display: flex;
+    margin-left: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 2px;
+}
+.desc-mode-btn {
+    background: transparent;
+    border: none;
+    border-radius: 999px;
+    padding: 0.2rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.desc-mode-btn.active {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+}
+
+.desc-preview {
+    min-height: 60px;
+    padding: 0.65rem 0.875rem;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+}
+.desc-preview:empty::before,
+.desc-preview p:only-child:empty::before {
+    content: "Nothing to preview yet.";
+    color: var(--text-muted);
+    font-style: italic;
+}
 
 .version-table {
     width: 100%;
