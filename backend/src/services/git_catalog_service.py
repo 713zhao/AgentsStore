@@ -329,7 +329,13 @@ class GitCatalogService:
         clean_contributors = None
         if contributors is not None:
             clean_contributors = [c.strip() for c in contributors if c and c.strip()]
-        if category is not None or clean_contributors is not None or maturity_status is not None or project is not None:
+        if (
+            category is not None
+            or clean_contributors is not None
+            or maturity_status is not None
+            or project is not None
+            or (item.kind == "schedulers" and (name is not None or description is not None))
+        ):
             meta = self._catalog_metadata(item)
             if category is not None:
                 meta["category"] = category.strip() or None
@@ -339,6 +345,13 @@ class GitCatalogService:
                 meta["maturity_status"] = self._normalize_maturity_status(maturity_status)
             if project is not None:
                 meta["project"] = project.strip() or None
+            # Scheduler tasks: once the owner manually renames/redescribes their task,
+            # remember that so the next catalog sync doesn't silently revert it back to
+            # the exported JSON's own name/description (see _upsert_catalog_item).
+            if item.kind == "schedulers" and name is not None:
+                meta["name_overridden"] = True
+            if item.kind == "schedulers" and description is not None:
+                meta["description_source"] = "manual"
             item.metadata_json = json.dumps(meta)
 
         # Freeform "category" tags (independent of the single admin-controlled `category`
@@ -578,8 +591,13 @@ class GitCatalogService:
             item = CatalogItem(id=uuid.uuid4(), kind=kind, git_path=storage_git_path, slug=self._slug(entry_path.stem))
             self.db.add(item)
 
-        item.name = self._display_name(entry_path)
-        item.slug = self._slug(item.name)
+        # Scheduler tasks only: once the owner has manually renamed their task (see
+        # edit_item_on_main), never let a sync silently revert the name back to the
+        # filename/exported-JSON name.
+        name_overridden = kind == "schedulers" and bool(self._catalog_metadata(item).get("name_overridden"))
+        if not name_overridden:
+            item.name = self._display_name(entry_path)
+            item.slug = self._slug(item.name)
         item.branch = branch_name
         item.last_commit_sha = commit_info.get("sha")
         item.last_commit_at = commit_info.get("committed_at")
@@ -592,7 +610,7 @@ class GitCatalogService:
         scheduler_title, scheduler_description = (
             self._scheduler_export_summary(preview) if kind == "schedulers" else (None, None)
         )
-        if scheduler_title:
+        if scheduler_title and not name_overridden:
             item.name = scheduler_title
             item.slug = self._slug(item.name)
         # Prefer the author declared in the file's own frontmatter metadata over
@@ -628,7 +646,7 @@ class GitCatalogService:
         current_sha = commit_info.get("sha")
         content_changed = bool(current_sha) and current_sha != meta.get("analyzed_commit_sha")
         description_source = meta.get("description_source")
-        needs_analysis = allow_analysis and (
+        needs_analysis = allow_analysis and description_source != "manual" and (
             not item.description
             or not self._has_tags(item.tags)
             # Legacy rows synced before description_source tracking existed have no

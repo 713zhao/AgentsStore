@@ -243,7 +243,10 @@ async def edit_catalog_item(
     payload: dict,
     db: AsyncSession = Depends(get_db),
 ):
-    """Edit a catalog card; non-admin authors may update maturity status only."""
+    """Edit a catalog card. Non-admin authors may normally only update maturity status
+    (+ project/tags, see below) — EXCEPT for scheduler tasks, where the owner may also
+    edit name/description/content themselves (no git-content moderation concerns there,
+    unlike agents/skills/scripts)."""
     item = await _get_catalog_item(item_id, db)
     user = await _require_catalog_editor(request, item, db)
     svc = GitCatalogService(db)
@@ -252,11 +255,14 @@ async def edit_catalog_item(
     if isinstance(contributors, str):
         contributors = [c.strip() for c in contributors.split(",")]
     can_edit_content = user.is_maintainer
+    # Scheduler tasks have no git-content moderation concerns (unlike agents/skills/scripts'
+    # actual code/docs), so their owner may rename/redescribe their own task directly.
+    can_edit_name_description = can_edit_content or item.kind == "schedulers"
     try:
         return await svc.edit_item_on_main(
             item,
-            name=payload.get("name") if can_edit_content else None,
-            description=payload.get("description") if can_edit_content else None,
+            name=payload.get("name") if can_edit_name_description else None,
+            description=payload.get("description") if can_edit_name_description else None,
             content=payload.get("content") if can_edit_content else None,
             author_name=author_name,
             author_email=user.email,

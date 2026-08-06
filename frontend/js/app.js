@@ -503,6 +503,7 @@ async function loadCatalogItems(kind) {
 
 let _schedulerItemsRaw = [];
 let _selectedSchedulerProject = '';
+let _schedulerProjectsList = [];
 
 function onSchedulerProjectFilterChange(project) {
     _selectedSchedulerProject = project;
@@ -528,6 +529,7 @@ async function loadSchedulerProjectsFilter() {
     try {
         const data = await api.get('/catalog/schedulers/task-projects');
         const projects = data.projects || [];
+        _schedulerProjectsList = projects;
         const current = select.value;
         select.innerHTML = '<option value="">All Projects</option>' +
             projects.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
@@ -554,21 +556,48 @@ function renderSchedulerItem(item) {
     // Insert the tags row right after the description paragraph, inside the card body.
     return base.replace('</p>\n    </div>\n    <div class="agent-card-footer">', `</p>\n        ${tagsRow}\n    </div>\n    <div class="agent-card-footer">`);
 }
+let _organizingSchedulerId = null;
 
-async function organizeSchedulerItem(itemId) {
+/** Opens the Organize modal, pre-filled with the item's current name/description/project/tags,
+ * and refreshes the project datalist so existing project names are suggested. */
+function organizeSchedulerItem(itemId) {
     const item = _schedulerItemsRaw.find((i) => String(i.id) === String(itemId));
     if (!item) return;
-    const project = window.prompt('Project (leave blank for none):', item.project || '');
-    if (project === null) return; // cancelled
-    const tagsStr = window.prompt('Categories / tags, comma separated:', (item.tags || []).join(', '));
-    if (tagsStr === null) return; // cancelled
-    const tags = tagsStr.split(',').map((t) => t.trim()).filter(Boolean);
+    _organizingSchedulerId = itemId;
+    document.getElementById('schedulerOrganizeName').value = item.name || '';
+    document.getElementById('schedulerOrganizeDescription').value = item.description || '';
+    document.getElementById('schedulerOrganizeProject').value = item.project || '';
+    document.getElementById('schedulerOrganizeTags').value = (item.tags || []).join(', ');
+    const datalist = document.getElementById('schedulerProjectDatalist');
+    if (datalist) {
+        datalist.innerHTML = (_schedulerProjectsList || []).map((p) => `<option value="${escapeHtml(p)}">`).join('');
+    }
+    document.getElementById('schedulerOrganizeModal').style.display = 'flex';
+}
+
+function closeSchedulerOrganizeModal() {
+    document.getElementById('schedulerOrganizeModal').style.display = 'none';
+    _organizingSchedulerId = null;
+}
+
+async function submitSchedulerOrganize(evt) {
+    if (evt && evt.preventDefault) evt.preventDefault();
+    if (!_organizingSchedulerId) return;
+    const name = document.getElementById('schedulerOrganizeName').value.trim();
+    const description = document.getElementById('schedulerOrganizeDescription').value.trim();
+    const project = document.getElementById('schedulerOrganizeProject').value.trim();
+    const tags = document.getElementById('schedulerOrganizeTags').value.split(',').map((t) => t.trim()).filter(Boolean);
+    const saveBtn = document.getElementById('schedulerOrganizeSaveBtn');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
     try {
-        await api.put(`/catalog/${encodeURIComponent(itemId)}`, { project: project.trim(), tags });
-        showNotification('Scheduler task organized.', 'success');
+        await api.put(`/catalog/${encodeURIComponent(_organizingSchedulerId)}`, { name, description, project, tags });
+        showNotification('Scheduler task saved.', 'success');
+        closeSchedulerOrganizeModal();
         loadCatalogItems('schedulers');
     } catch (error) {
         showNotification('Could not save: ' + error.message, 'error');
+    } finally {
+        if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; }
     }
 }
 
