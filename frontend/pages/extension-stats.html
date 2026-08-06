@@ -35,7 +35,8 @@
 <body>
 <div class="stats-page-container">
     <h1 style="margin-bottom:0.2rem">📊 AAP Extension Download Stats</h1>
-    <p style="color:var(--text-muted);margin-top:0">Download counts per version of the AAP (Aumo Assist Panel) VS Code extension.</p>
+    <p style="color:var(--text-muted);margin-top:0">Latest published version: <strong id="latestPublishedVersion">—</strong></p>
+    <p style="color:var(--text-muted);margin-top:0;font-size:0.85rem">Download counts per version below only include versions someone has actually downloaded — the latest published version above may not appear yet.</p>
 
     <div id="statsBody">Loading…</div>
     <div id="statsTotal" class="stats-total"></div>
@@ -43,6 +44,19 @@
 
 <script>
 const API_BASE = `http://${window.location.hostname}:8001/api`;
+
+async function loadLatestPublishedVersion() {
+    const el = document.getElementById('latestPublishedVersion');
+    try {
+        const res = await fetch(`${API_BASE}/extension-version`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (el) el.textContent = data.version ? `v${data.version}` : '—';
+    } catch (e) {
+        console.warn('Could not load latest extension version:', e);
+        if (el) el.textContent = '—';
+    }
+}
 
 async function loadStats() {
     const body = document.getElementById('statsBody');
@@ -77,6 +91,7 @@ async function loadStats() {
         total.textContent = '';
     }
 }
+loadLatestPublishedVersion();
 loadStats();
 </script>
 </body>

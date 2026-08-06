@@ -133,6 +133,7 @@
 
     <section class="stats-section">
         <h2>AAP Extension Downloads</h2>
+        <p style="color:var(--text-muted);margin-top:0">Latest published version: <strong id="latestPublishedVersion">—</strong></p>
         <div class="stats-big-numbers">
             <div class="stats-big-number">
                 <div class="value" id="uniqueDownloadsValue">—</div>
@@ -143,6 +144,7 @@
                 <div class="label">Total download events</div>
             </div>
         </div>
+        <p style="color:var(--text-muted);font-size:0.82rem;margin:0.75rem 0 0">Per-version counts below only include versions someone has actually downloaded — the latest published version above may not appear here yet if nobody has downloaded it.</p>
         <div id="downloadsBody">Loading…</div>
     </section>
 
@@ -232,6 +234,19 @@ function renderUsageTable(agents) {
             <thead><tr><th>Agent</th><th>Total time</th><th>Sessions</th><th>Users</th></tr></thead>
             <tbody>${rows}</tbody>
         </table>`;
+}
+
+async function loadLatestPublishedVersion() {
+    const el = document.getElementById('latestPublishedVersion');
+    try {
+        const res = await fetch(`${API_BASE}/extension-version`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (el) el.textContent = data.version ? `v${data.version}` : '—';
+    } catch (e) {
+        console.warn('Could not load latest extension version:', e);
+        if (el) el.textContent = '—';
+    }
 }
 
 async function loadDownloadStats() {
@@ -371,6 +386,7 @@ document.getElementById('btnCopyLinkToken')?.addEventListener('click', () => {
 });
 document.getElementById('btnRefreshMyUsage')?.addEventListener('click', loadMyUsage);
 
+loadLatestPublishedVersion();
 loadDownloadStats();
 loadAgentUsageSummary();
 loadMyUsage();
