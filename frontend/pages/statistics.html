@@ -101,26 +101,28 @@
             font-size: 0.8rem;
             padding: 0.3rem 0.7rem;
         }
-        .period-tabs {
+        .period-select-row {
             display: flex;
-            gap: 0.4rem;
+            align-items: center;
+            gap: 0.5rem;
             margin: 0.75rem 0 1rem;
-            flex-wrap: wrap;
-        }
-        .period-tab {
-            padding: 0.35rem 0.9rem;
-            border: 1.5px solid var(--border, #e2e8f0);
-            border-radius: 999px;
-            background: var(--surface, #f8fafc);
+            font-size: 0.85rem;
             color: var(--text-muted, #64748b);
-            font-size: 0.82rem;
+        }
+        .period-select-row label { font-weight: 600; }
+        .period-select {
+            padding: 0.35rem 0.7rem;
+            border: 1.5px solid var(--border, #e2e8f0);
+            border-radius: 8px;
+            background: var(--surface, #f8fafc);
+            color: var(--text, #1e293b);
+            font-size: 0.85rem;
             font-weight: 600;
             cursor: pointer;
             transition: all 0.15s;
         }
-        .period-tab:hover { border-color: var(--accent, #4a90d9); color: var(--accent, #4a90d9); }
-        .period-tab.active { background: var(--accent, #4a90d9); border-color: var(--accent, #4a90d9); color: #fff; }
-        .period-tab:active { transform: scale(0.96); }
+        .period-select:hover { border-color: var(--accent, #4a90d9); }
+        .period-select:focus { outline: none; border-color: var(--accent, #4a90d9); box-shadow: 0 0 0 3px rgba(74,144,217,0.15); }
     </style>
 </head>
 <body>
@@ -147,11 +149,14 @@
     <section class="stats-section">
         <h2>Agent Usage</h2>
         <p style="color:var(--text-muted);margin-top:0">Total time spent per agent, summed across every user<span id="usagePeriodLabel"></span>.</p>
-        <div class="period-tabs" role="tablist" aria-label="Report period">
-            <button type="button" class="period-tab active" data-period="">All Time</button>
-            <button type="button" class="period-tab" data-period="daily">Daily</button>
-            <button type="button" class="period-tab" data-period="monthly">Monthly</button>
-            <button type="button" class="period-tab" data-period="yearly">Yearly</button>
+        <div class="period-select-row">
+            <label for="usagePeriodSelect">Report period:</label>
+            <select id="usagePeriodSelect" class="period-select">
+                <option value="">All Time</option>
+                <option value="daily">Daily</option>
+                <option value="monthly">Monthly</option>
+                <option value="yearly">Yearly</option>
+            </select>
         </div>
         <div class="stats-big-numbers">
             <div class="stats-big-number">
@@ -283,18 +288,13 @@ let _selectedPeriod = '';
 
 function setPeriod(period) {
     _selectedPeriod = period;
-    document.querySelectorAll('.period-tab').forEach((btn) => {
-        btn.classList.toggle('active', btn.dataset.period === period);
-    });
     const label = document.getElementById('usagePeriodLabel');
     if (label) label.textContent = PERIOD_LABELS[period] || '';
     loadAgentUsageSummary();
     loadMyUsage();
 }
 
-document.querySelectorAll('.period-tab').forEach((btn) => {
-    btn.addEventListener('click', () => setPeriod(btn.dataset.period));
-});
+document.getElementById('usagePeriodSelect')?.addEventListener('change', (e) => setPeriod(e.target.value));
 
 async function loadMyUsage() {
     if (!window.AuthService || !window.AuthService.isAuthenticated()) return;
