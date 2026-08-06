@@ -189,9 +189,9 @@
                 <button class="btn btn-primary scheduler-add-btn" onclick="openPublishForKind('schedulers')">+ Add Scheduler</button>
             </div>
             <div class="scheduler-toolbar">
-                <input type="search" class="catalog-search scheduler-search" data-kind="schedulers" placeholder="🔍 Search schedulers...">
+                <input type="search" class="catalog-search scheduler-search" data-kind="schedulers" placeholder="Search schedulers...">
                 <div class="scheduler-filter-wrap">
-                    <label for="schedulerProjectFilter" class="scheduler-filter-label">📁 Project</label>
+                    <span class="scheduler-filter-icon" title="Project filter">📁</span>
                     <select id="schedulerProjectFilter" class="scheduler-project-filter" onchange="onSchedulerProjectFilterChange(this.value)">
                         <option value="">All Projects</option>
                     </select>
