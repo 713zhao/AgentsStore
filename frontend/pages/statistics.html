@@ -146,6 +146,34 @@
         }
         .period-select:hover { border-color: var(--accent, #4a90d9); }
         .period-select:focus { outline: none; border-color: var(--accent, #4a90d9); box-shadow: 0 0 0 3px rgba(74,144,217,0.15); }
+
+        .usage-filter-row {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            flex-wrap: wrap;
+            margin: 0.75rem 0 1rem;
+            font-size: 0.85rem;
+            color: var(--text-muted, #64748b);
+        }
+        .usage-filter-row label { font-weight: 600; }
+        .date-input {
+            padding: 0.32rem 0.6rem;
+            border: 1.5px solid var(--border, #e2e8f0);
+            border-radius: 8px;
+            background: var(--surface, #f8fafc);
+            color: var(--text, #1e293b);
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .date-input:hover { border-color: var(--accent, #4a90d9); }
+        .date-input:focus { outline: none; border-color: var(--accent, #4a90d9); box-shadow: 0 0 0 3px rgba(74,144,217,0.15); }
+        .usage-filter-row .btn { font-size: 0.8rem; padding: 0.35rem 0.75rem; }
+        .btn-export {
+            margin-left: auto;
+        }
     </style>
 </head>
 <body>
@@ -170,6 +198,15 @@
                 <option value="monthly">Monthly</option>
                 <option value="yearly">Yearly</option>
             </select>
+        </div>
+        <div class="usage-filter-row">
+            <label for="usageStartDate">From:</label>
+            <input type="date" id="usageStartDate" class="date-input">
+            <label for="usageEndDate">To:</label>
+            <input type="date" id="usageEndDate" class="date-input">
+            <button id="btnApplyDateRange" type="button" class="btn btn-primary">Apply range</button>
+            <button id="btnClearDateRange" type="button" class="btn btn-secondary">Clear</button>
+            <button id="btnExportUsageExcel" type="button" class="btn btn-secondary btn-export">⬇️ Export as Excel</button>
         </div>
         <div class="stats-big-numbers">
             <div class="stats-big-number">
@@ -301,8 +338,7 @@ function wireUsageSortHandlers(bodyId, tableKey) {
 async function loadAgentUsageSummary() {
     const body = document.getElementById('usageBody');
     try {
-        const qs = _selectedPeriod ? `?period=${_selectedPeriod}` : '';
-        const res = await fetch(`${API_BASE}/agent-usage/summary${qs}`);
+        const res = await fetch(`${API_BASE}/agent-usage/summary${buildUsageQuery()}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         document.getElementById('totalUsageTimeValue').textContent = formatDuration(data.total_seconds);
@@ -317,16 +353,131 @@ async function loadAgentUsageSummary() {
 
 const PERIOD_LABELS = { daily: ' today', monthly: ' this month', yearly: ' this year' };
 let _selectedPeriod = '';
+const _dateRange = { start: '', end: '' };
+
+function isDateRangeActive() {
+    return Boolean(_dateRange.start || _dateRange.end);
+}
+
+// Date range takes precedence over the period dropdown when both would apply.
+function buildUsageQuery() {
+    if (isDateRangeActive()) {
+        const params = new URLSearchParams();
+        if (_dateRange.start) params.set('start', _dateRange.start);
+        if (_dateRange.end) params.set('end', _dateRange.end);
+        return `?${params.toString()}`;
+    }
+    return _selectedPeriod ? `?period=${_selectedPeriod}` : '';
+}
+
+function updateUsagePeriodLabel() {
+    const label = document.getElementById('usagePeriodLabel');
+    if (!label) return;
+    if (isDateRangeActive()) {
+        const from = _dateRange.start || '…';
+        const to = _dateRange.end || '…';
+        label.textContent = ` from ${from} to ${to}`;
+    } else {
+        label.textContent = PERIOD_LABELS[_selectedPeriod] || '';
+    }
+}
 
 function setPeriod(period) {
     _selectedPeriod = period;
-    const label = document.getElementById('usagePeriodLabel');
-    if (label) label.textContent = PERIOD_LABELS[period] || '';
+    updateUsagePeriodLabel();
     loadAgentUsageSummary();
     loadMyUsage();
 }
 
+function applyDateRange() {
+    _dateRange.start = document.getElementById('usageStartDate').value || '';
+    _dateRange.end = document.getElementById('usageEndDate').value || '';
+    if (_dateRange.start && _dateRange.end && _dateRange.start > _dateRange.end) {
+        alert('The "From" date must be on or before the "To" date.');
+        return;
+    }
+    // A custom range supersedes the period dropdown; disable it to make that clear.
+    const periodSelect = document.getElementById('usagePeriodSelect');
+    if (periodSelect) periodSelect.disabled = isDateRangeActive();
+    updateUsagePeriodLabel();
+    loadAgentUsageSummary();
+    loadMyUsage();
+}
+
+function clearDateRange() {
+    _dateRange.start = '';
+    _dateRange.end = '';
+    document.getElementById('usageStartDate').value = '';
+    document.getElementById('usageEndDate').value = '';
+    const periodSelect = document.getElementById('usagePeriodSelect');
+    if (periodSelect) periodSelect.disabled = false;
+    updateUsagePeriodLabel();
+    loadAgentUsageSummary();
+    loadMyUsage();
+}
+
+// Builds an Excel-openable workbook from an HTML table (no external library needed;
+// Excel natively parses this application/vnd.ms-excel HTML payload).
+function exportUsageToExcel() {
+    const agents = _usageRawData.usage || [];
+    if (!agents.length) {
+        alert('No agent usage data to export yet.');
+        return;
+    }
+    const state = _usageSortState.usage;
+    const getter = USAGE_SORT_GETTERS[state.key];
+    const sorted = [...agents].sort((a, b) => {
+        const av = getter(a), bv = getter(b);
+        return av < bv ? -1 : av > bv ? 1 : 0;
+    });
+    if (state.dir === 'desc') sorted.reverse();
+
+    const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const scope = isDateRangeActive()
+        ? `${_dateRange.start || 'start'} to ${_dateRange.end || 'now'}`
+        : (_selectedPeriod ? _selectedPeriod : 'All time');
+    const bodyRows = sorted.map(a => `
+        <tr>
+            <td>${esc(a.agent_name)}</td>
+            <td>${esc(formatDuration(a.total_seconds))}</td>
+            <td>${esc(a.total_seconds)}</td>
+            <td>${esc(a.session_count)}</td>
+            <td>${esc(a.user_count)}</td>
+        </tr>`).join('');
+    const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
+<head><meta charset="UTF-8"></head>
+<body>
+    <table border="1">
+        <thead>
+            <tr><th colspan="5" style="text-align:left">Agent Usage — ${esc(scope)} (exported ${esc(new Date().toLocaleString())})</th></tr>
+            <tr>
+                <th>Agent</th>
+                <th>Total time</th>
+                <th>Total seconds</th>
+                <th>Sessions</th>
+                <th>Users</th>
+            </tr>
+        </thead>
+        <tbody>${bodyRows}</tbody>
+    </table>
+</body></html>`;
+
+    const blob = new Blob([html], { type: 'application/vnd.ms-excel' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const stamp = new Date().toISOString().slice(0, 10);
+    a.href = url;
+    a.download = `agent-usage-${stamp}.xls`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+}
+
 document.getElementById('usagePeriodSelect')?.addEventListener('change', (e) => setPeriod(e.target.value));
+document.getElementById('btnApplyDateRange')?.addEventListener('click', applyDateRange);
+document.getElementById('btnClearDateRange')?.addEventListener('click', clearDateRange);
+document.getElementById('btnExportUsageExcel')?.addEventListener('click', exportUsageToExcel);
 
 async function loadMyUsage() {
     if (!window.AuthService || !window.AuthService.isAuthenticated()) return;
@@ -340,7 +491,7 @@ async function loadMyUsage() {
         refreshBtn.textContent = '⏳ Refreshing…';
     }
     try {
-        const qs = _selectedPeriod ? `?period=${_selectedPeriod}` : '';
+        const qs = buildUsageQuery();
         const res = await fetch(`${API_BASE}/agent-usage/me${qs}`, {
             headers: { Authorization: `Bearer ${window.AuthService.getToken()}` },
         });

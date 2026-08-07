@@ -68,6 +68,20 @@ def _period_since(period: Optional[str]) -> Optional[datetime]:
     return None
 
 
+def _date_range_bounds(start: Optional[str], end: Optional[str]) -> tuple[Optional[datetime], Optional[datetime]]:
+    """Parses inclusive `start`/`end` calendar dates (YYYY-MM-DD, UTC) into a
+    half-open [since, until) datetime window. `end` is inclusive of the whole day,
+    so `until` is the start of the day *after* `end`. Either bound may be omitted.
+    Raises ValueError on a malformed date string."""
+    since = until = None
+    if start:
+        since = datetime.strptime(start, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    if end:
+        end_day = datetime.strptime(end, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        until = end_day + timedelta(days=1)
+    return since, until
+
+
 class RecordAgentUsageRequest(BaseModel):
     agent_name: str = Field(..., min_length=1, max_length=255)
     duration_seconds: int = Field(..., ge=0)
@@ -106,7 +120,10 @@ async def record_agent_usage(
 
 
 async def _aggregate(
-    db: AsyncSession, user_id: Optional[uuid.UUID], since: Optional[datetime] = None
+    db: AsyncSession,
+    user_id: Optional[uuid.UUID],
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
 ) -> list[AgentUsageTotals]:
     query = select(
         AgentUsageEvent.agent_name,
@@ -121,6 +138,8 @@ async def _aggregate(
         query = query.where(AgentUsageEvent.user_id == user_id)
     if since is not None:
         query = query.where(AgentUsageEvent.created_at >= since)
+    if until is not None:
+        query = query.where(AgentUsageEvent.created_at < until)
     result = await db.execute(query.order_by(func.sum(AgentUsageEvent.duration_seconds).desc()))
     return [
         AgentUsageTotals(
@@ -148,14 +167,24 @@ async def _known_agent_names(db: AsyncSession) -> list[str]:
 async def get_agent_usage_summary(
     db: AsyncSession = Depends(get_db),
     period: Optional[str] = Query(None, pattern="^(daily|monthly|yearly)$"),
+    start: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD (UTC); overrides period"),
+    end: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD (UTC); overrides period"),
 ):
     """Public: per-agent totals summed across every user (anonymous + linked accounts alike).
-    Optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
-    (UTC); omitted means all-time, unchanged from before. Published agents with no usage yet
-    still appear as a 0 row (see `_known_agent_names`)."""
+    A `start`/`end` date range (YYYY-MM-DD, inclusive) takes precedence when given; otherwise
+    optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
+    (UTC); with neither it means all-time. Published agents with no usage yet still appear as
+    a 0 row (see `_known_agent_names`)."""
     if db is None:
-        return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period}
-    agents = await _aggregate(db, user_id=None, since=_period_since(period))
+        return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period, "start": start, "end": end}
+    if start or end:
+        try:
+            since, until = _date_range_bounds(start, end)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start/end must be YYYY-MM-DD dates")
+    else:
+        since, until = _period_since(period), None
+    agents = await _aggregate(db, user_id=None, since=since, until=until)
     seen = {a.agent_name for a in agents}
     for name in await _known_agent_names(db):
         if name not in seen:
@@ -167,6 +196,8 @@ async def get_agent_usage_summary(
         "total_credits": sum(a.total_credits for a in agents),
         "total_sessions": sum(a.session_count for a in agents),
         "period": period,
+        "start": start,
+        "end": end,
     }
 
 
@@ -175,13 +206,22 @@ async def get_my_agent_usage(
     request: Request,
     db: AsyncSession = Depends(get_db),
     period: Optional[str] = Query(None, pattern="^(daily|monthly|yearly)$"),
+    start: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD (UTC); overrides period"),
+    end: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD (UTC); overrides period"),
 ):
     """Requires authentication. Returns only the calling user's own per-agent usage — never shown to other users."""
     user_id = _require_user_id(request)
     if db is None:
-        return {"agents": [], "period": period}
-    agents = await _aggregate(db, user_id=user_id, since=_period_since(period))
-    return {"agents": [a.model_dump() for a in agents], "period": period}
+        return {"agents": [], "period": period, "start": start, "end": end}
+    if start or end:
+        try:
+            since, until = _date_range_bounds(start, end)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start/end must be YYYY-MM-DD dates")
+    else:
+        since, until = _period_since(period), None
+    agents = await _aggregate(db, user_id=user_id, since=since, until=until)
+    return {"agents": [a.model_dump() for a in agents], "period": period, "start": start, "end": end}
 
 
 class LinkTokenResponse(BaseModel):
