@@ -8,8 +8,8 @@ setlocal enabledelayedexpansion
 set "BASE_DIR=%~dp0"
 if "%BASE_DIR:~-1%"=="\" set "BASE_DIR=%BASE_DIR:~0,-1%"
 
-REM Auto-refresh interval in seconds (5 minutes)
-set "REFRESH_SECONDS=300"
+REM Auto-refresh interval in seconds (100 Secs)
+set "REFRESH_SECONDS=100"
 
 echo.
 echo === AgentsStore Development Servers ===
