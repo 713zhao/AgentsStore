@@ -155,26 +155,9 @@
         <div class="scheduler-hero-icon">📊</div>
         <div class="scheduler-hero-text">
             <h1>Statistics</h1>
-            <p class="scheduler-hero-subtitle">AAP extension downloads and agent usage across the store.</p>
+            <p class="scheduler-hero-subtitle">Agent usage across the store.</p>
         </div>
     </div>
-
-    <section class="stats-section">
-        <h2>AAP Extension Downloads</h2>
-        <p style="color:var(--text-muted);margin-top:0">Latest published version: <strong id="latestPublishedVersion">—</strong></p>
-        <div class="stats-big-numbers">
-            <div class="stats-big-number">
-                <div class="value" id="uniqueDownloadsValue">—</div>
-                <div class="label">Unique downloads</div>
-            </div>
-            <div class="stats-big-number">
-                <div class="value" id="totalDownloadsValue">—</div>
-                <div class="label">Total download events</div>
-            </div>
-        </div>
-        <p style="color:var(--text-muted);font-size:0.82rem;margin:0.75rem 0 0">Per-version counts below only include versions someone has actually downloaded — the latest published version above may not appear here yet if nobody has downloaded it.</p>
-        <div id="downloadsBody">Loading…</div>
-    </section>
 
     <section class="stats-section">
         <h2>Agent Usage</h2>
@@ -315,52 +298,6 @@ function wireUsageSortHandlers(bodyId, tableKey) {
     });
 }
 
-async function loadLatestPublishedVersion() {
-    const el = document.getElementById('latestPublishedVersion');
-    try {
-        const res = await fetch(`${API_BASE}/extension-version`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        if (el) el.textContent = data.version ? `v${data.version}` : '—';
-    } catch (e) {
-        console.warn('Could not load latest extension version:', e);
-        if (el) el.textContent = '—';
-    }
-}
-
-async function loadDownloadStats() {
-    const body = document.getElementById('downloadsBody');
-    try {
-        const res = await fetch(`${API_BASE}/extension-downloads`);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        document.getElementById('uniqueDownloadsValue').textContent = data.unique_downloads ?? 0;
-        document.getElementById('totalDownloadsValue').textContent = data.total ?? 0;
-
-        const entries = Object.entries(data.versions || {})
-            .sort((a, b) => b[0].localeCompare(a[0], undefined, { numeric: true }))
-            .slice(0, 10);
-        if (!entries.length) {
-            body.textContent = 'No downloads recorded yet.';
-            return;
-        }
-        const rows = entries.map(([version, stats]) => `
-            <tr>
-                <td><a href="/downloads/aap-${version}.vsix" download="aap-${version}.vsix">v${version}</a></td>
-                <td>${stats.count} download${stats.count === 1 ? '' : 's'}</td>
-                <td>${stats.last_downloaded ? new Date(stats.last_downloaded).toLocaleString() : '—'}</td>
-            </tr>`).join('');
-        body.innerHTML = `
-            <table class="stats-table">
-                <thead><tr><th>Version</th><th>Downloads</th><th>Last downloaded</th></tr></thead>
-                <tbody>${rows}</tbody>
-            </table>`;
-    } catch (e) {
-        console.warn('Could not load download stats:', e);
-        body.textContent = '⚠️ Could not load download stats.';
-    }
-}
-
 async function loadAgentUsageSummary() {
     const body = document.getElementById('usageBody');
     try {
@@ -467,8 +404,6 @@ document.getElementById('btnCopyLinkToken')?.addEventListener('click', () => {
 });
 document.getElementById('btnRefreshMyUsage')?.addEventListener('click', loadMyUsage);
 
-loadLatestPublishedVersion();
-loadDownloadStats();
 loadAgentUsageSummary();
 loadMyUsage();
 </script>
