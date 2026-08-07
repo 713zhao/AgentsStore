@@ -641,6 +641,15 @@ class GitCatalogService:
             "version": version,
             "maturity_status": self._catalog_maturity_status(item, meta),
         })
+        # Record the item's own frontmatter `name:` (its display name, e.g.
+        # "JIRA Ticket Analyzer") distinct from the filename-derived `item.name`
+        # (e.g. "jira"), so usage AAP reports under the display name can be matched
+        # back to this catalog entry (see the agent-usage summary).
+        frontmatter_name = self._frontmatter_name(preview)
+        if frontmatter_name:
+            meta["display_name"] = frontmatter_name
+        else:
+            meta.pop("display_name", None)
         # A description is only considered "final" once the LLM has actually produced
         # it (or we've accepted the author's own frontmatter description as good
         # enough). Re-running the LLM analysis on every sync would be wasteful once
@@ -1448,6 +1457,19 @@ class GitCatalogService:
         for candidate in candidates:
             if isinstance(candidate, str) and candidate.strip():
                 return candidate.strip()
+        return None
+
+    def _frontmatter_name(self, text: str) -> Optional[str]:
+        """Return the `name` declared in the file's own YAML frontmatter (e.g. an agent's
+        display name like "JIRA Ticket Analyzer"). This is what the AAP extension reports as
+        the agent that was used, and it is often different from the filename the catalog
+        otherwise names the item by (e.g. `jira.agent.md`)."""
+        frontmatter = self._extract_frontmatter(text)
+        if not frontmatter:
+            return None
+        candidate = frontmatter.get("name")
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:255]
         return None
 
     def _frontmatter_description(self, text: str) -> Optional[str]:

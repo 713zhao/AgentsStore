@@ -13,6 +13,7 @@ at the end of each chat session:
                                        usage reports get attributed to the calling account
 """
 import bisect
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -169,19 +170,41 @@ async def _aggregate(
     ]
 
 
-async def _known_agent_names(db: AsyncSession) -> list[str]:
-    """Every agent published on the catalog's `main` branch — i.e. the agents that actually
-    exist in the ai4dev repo main branch. Used both to (a) show a main-branch agent nobody has
-    used yet as a 0 row, and (b) filter the usage table down to only these agents, dropping
-    stale/renamed/test agents that reported usage but no longer live in main."""
+async def _known_main_agents(db: AsyncSession) -> list[tuple[str, set[str]]]:
+    """Every agent on the catalog's `main` branch (the agents that actually exist in the
+    ai4dev repo main branch), returned as (canonical_name, aliases) per agent:
+
+    - canonical_name is the agent's frontmatter `name:` (its display name, e.g.
+      "JIRA Ticket Analyzer" - what AAP reports as the used agent) when known, otherwise the
+      filename-derived catalog name (e.g. "jira").
+    - aliases is every name that should be treated as this agent: both the catalog name and
+      the frontmatter display name.
+
+    Used to (a) filter the usage table down to only main-branch agents - dropping
+    stale/renamed/personal-branch agents that reported usage but no longer live in main - and
+    (b) seed a 0 row for a main agent nobody has used yet."""
     result = await db.execute(
-        select(CatalogItem.name).where(
+        select(CatalogItem.name, CatalogItem.metadata_json).where(
             CatalogItem.kind == "agents",
             CatalogItem.is_active == True,  # noqa: E712
             func.lower(CatalogItem.branch) == settings.git_catalog_main_branch.lower(),
         )
     )
-    return [row[0] for row in result.all()]
+    agents: list[tuple[str, set[str]]] = []
+    for name, metadata_json in result.all():
+        display_name = None
+        if metadata_json:
+            try:
+                meta = json.loads(metadata_json)
+                if isinstance(meta, dict):
+                    display_name = meta.get("display_name")
+            except (ValueError, TypeError):
+                display_name = None
+        aliases = {n for n in (name, display_name) if n}
+        if not aliases:
+            continue
+        agents.append((display_name or name, aliases))
+    return agents
 
 
 async def _aggregate_by_client(
@@ -340,9 +363,10 @@ async def get_agent_usage_summary(
     A `start`/`end` date range (YYYY-MM-DD, inclusive) takes precedence when given; otherwise
     optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
     (UTC); with neither it means all-time. Only agents that currently exist in the ai4dev repo
-    main branch are tracked here (see `_known_agent_names`): stale/renamed/test agents that
-    reported usage but no longer live in main are dropped, and a main-branch agent with no
-    usage yet still appears as a 0 row."""
+    main branch are tracked here (see `_known_main_agents`): stale/renamed/personal-branch
+    agents that reported usage but no longer live in main are dropped, usage reported under an
+    agent's display name or filename is folded into one canonical row, and a main-branch agent
+    with no usage yet still appears as a 0 row."""
     if db is None:
         return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period, "start": start, "end": end}
     if start or end:
@@ -352,18 +376,38 @@ async def get_agent_usage_summary(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start/end must be YYYY-MM-DD dates")
     else:
         since, until = _period_since(period), None
-    agents = await _aggregate(db, user_id=None, since=since, until=until)
-    known = await _known_agent_names(db)
-    known_set = set(known)
-    # Track only agents that exist in the ai4dev main branch: drop usage rows for
-    # stale/renamed/test agents no longer in main, then add a 0 row for any main
-    # agent with no usage in the selected window.
-    agents = [a for a in agents if a.agent_name in known_set]
-    seen = {a.agent_name for a in agents}
-    for name in known:
-        if name not in seen:
-            agents.append(AgentUsageTotals(agent_name=name, total_seconds=0, total_credits=0, session_count=0, user_count=0))
-            seen.add(name)
+    aggregated = await _aggregate(db, user_id=None, since=since, until=until)
+    main_agents = await _known_main_agents(db)
+    # Map every alias (filename name + frontmatter display name, case-insensitive) to its
+    # canonical display name, so usage reported under either form lands on one row.
+    alias_to_canonical: dict[str, str] = {}
+    for canonical, aliases in main_agents:
+        for alias in aliases:
+            alias_to_canonical[alias.lower()] = canonical
+    # Keep only usage belonging to a main-branch agent, merged by canonical name.
+    merged: dict[str, AgentUsageTotals] = {}
+    for a in aggregated:
+        canonical = alias_to_canonical.get(a.agent_name.lower())
+        if canonical is None:
+            continue
+        existing = merged.get(canonical)
+        if existing is None:
+            merged[canonical] = AgentUsageTotals(
+                agent_name=canonical,
+                total_seconds=a.total_seconds,
+                total_credits=a.total_credits,
+                session_count=a.session_count,
+                user_count=a.user_count,
+            )
+        else:
+            existing.total_seconds += a.total_seconds
+            existing.total_credits += a.total_credits
+            existing.session_count += a.session_count
+            existing.user_count = max(existing.user_count, a.user_count)
+    # A main agent with no usage in the window still shows as a 0 row.
+    for canonical, _aliases in main_agents:
+        merged.setdefault(canonical, AgentUsageTotals(agent_name=canonical, total_seconds=0, total_credits=0, session_count=0, user_count=0))
+    agents = sorted(merged.values(), key=lambda t: t.total_seconds, reverse=True)
     return {
         "agents": [a.model_dump() for a in agents],
         "total_seconds": sum(a.total_seconds for a in agents),
