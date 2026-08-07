@@ -18,7 +18,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import select, func, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...database import get_db
@@ -140,9 +140,13 @@ async def _aggregate(
         func.sum(AgentUsageEvent.duration_seconds).label("total_seconds"),
         func.sum(AgentUsageEvent.credits).label("total_credits"),
         func.count(AgentUsageEvent.id).label("session_count"),
-        # COUNT(DISTINCT user_id) ignores NULLs (anonymous/unlinked events) on both
-        # SQLite and Postgres, so this is the number of distinct linked accounts only.
-        func.count(func.distinct(AgentUsageEvent.user_id)).label("user_count"),
+        # Distinct "users" without requiring login: prefer the linked account (user_id) when
+        # present, otherwise fall back to the anonymous per-install client_id (VS Code
+        # machineId) so unlinked AAP installs still count as a distinct user. Cast user_id
+        # (UUID) to text so COALESCE's two branches share a type on Postgres; SQLite is
+        # untyped and unaffected. Only events with neither field (very old/legacy rows) are
+        # excluded, matching COUNT(DISTINCT ...)'s NULL-ignoring behavior.
+        func.count(func.distinct(func.coalesce(cast(AgentUsageEvent.user_id, String), AgentUsageEvent.client_id))).label("user_count"),
     ).group_by(AgentUsageEvent.agent_name)
     if user_id is not None:
         query = query.where(AgentUsageEvent.user_id == user_id)
