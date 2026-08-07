@@ -87,6 +87,7 @@ class RecordAgentUsageRequest(BaseModel):
     duration_seconds: int = Field(..., ge=0)
     credits: float = Field(0, ge=0)
     credit_source: str = Field("estimated", pattern="^(estimated|copilot_premium)$")
+    client_id: Optional[str] = Field(None, max_length=128)
 
 
 class AgentUsageTotals(BaseModel):
@@ -95,6 +96,14 @@ class AgentUsageTotals(BaseModel):
     total_credits: float
     session_count: int
     user_count: int
+
+
+class ClientUsageTotals(BaseModel):
+    client_id: Optional[str]
+    total_seconds: int
+    total_credits: float
+    session_count: int
+    agent_count: int
 
 
 @router.post("/", status_code=status.HTTP_201_CREATED)
@@ -113,6 +122,7 @@ async def record_agent_usage(
         duration_seconds=body.duration_seconds,
         credits=body.credits,
         credit_source=body.credit_source,
+        client_id=(body.client_id or "").strip() or None,
     )
     db.add(event)
     await db.commit()
@@ -163,6 +173,38 @@ async def _known_agent_names(db: AsyncSession) -> list[str]:
     return [row[0] for row in result.all()]
 
 
+async def _aggregate_by_client(
+    db: AsyncSession,
+    since: Optional[datetime] = None,
+    until: Optional[datetime] = None,
+) -> list[ClientUsageTotals]:
+    """Per-install totals grouped by the anonymous client_id (VS Code machineId) — the
+    'usage by user' view that needs no sign-in. Events with no client_id (older/anonymous
+    reports) collapse into a single None bucket the frontend labels as unknown."""
+    query = select(
+        AgentUsageEvent.client_id,
+        func.sum(AgentUsageEvent.duration_seconds).label("total_seconds"),
+        func.sum(AgentUsageEvent.credits).label("total_credits"),
+        func.count(AgentUsageEvent.id).label("session_count"),
+        func.count(func.distinct(AgentUsageEvent.agent_name)).label("agent_count"),
+    ).group_by(AgentUsageEvent.client_id)
+    if since is not None:
+        query = query.where(AgentUsageEvent.created_at >= since)
+    if until is not None:
+        query = query.where(AgentUsageEvent.created_at < until)
+    result = await db.execute(query.order_by(func.sum(AgentUsageEvent.duration_seconds).desc()))
+    return [
+        ClientUsageTotals(
+            client_id=row.client_id,
+            total_seconds=int(row.total_seconds or 0),
+            total_credits=float(row.total_credits or 0),
+            session_count=int(row.session_count or 0),
+            agent_count=int(row.agent_count or 0),
+        )
+        for row in result.all()
+    ]
+
+
 @router.get("/summary")
 async def get_agent_usage_summary(
     db: AsyncSession = Depends(get_db),
@@ -199,6 +241,29 @@ async def get_agent_usage_summary(
         "start": start,
         "end": end,
     }
+
+
+@router.get("/by-user")
+async def get_agent_usage_by_user(
+    db: AsyncSession = Depends(get_db),
+    period: Optional[str] = Query(None, pattern="^(daily|monthly|yearly)$"),
+    start: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD (UTC); overrides period"),
+    end: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD (UTC); overrides period"),
+):
+    """Public: per-install totals grouped by the anonymous client_id sent by each AAP
+    install (VS Code machineId) — so usage is attributed per user/machine WITHOUT anyone
+    signing in or linking an account. Same period/date-range filters as /summary."""
+    if db is None:
+        return {"clients": [], "period": period, "start": start, "end": end}
+    if start or end:
+        try:
+            since, until = _date_range_bounds(start, end)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="start/end must be YYYY-MM-DD dates")
+    else:
+        since, until = _period_since(period), None
+    clients = await _aggregate_by_client(db, since=since, until=until)
+    return {"clients": [c.model_dump() for c in clients], "period": period, "start": start, "end": end}
 
 
 @router.get("/me")

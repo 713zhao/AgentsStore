@@ -245,6 +245,9 @@ class AgentUsageEvent(Base):
 
     id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    # Stable anonymous per-install id (VS Code's env.machineId) so usage can be attributed
+    # to an install without the user signing in / linking an account. Independent of user_id.
+    client_id = Column(String(128), nullable=True, index=True)
     agent_name = Column(String(255), nullable=False, index=True)
     duration_seconds = Column(Integer, nullable=False, default=0)
     credits = Column(Float, nullable=False, default=0)

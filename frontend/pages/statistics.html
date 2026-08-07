@@ -264,6 +264,12 @@
         <div id="usageBody">Loading…</div>
     </section>
 
+    <section class="stats-section">
+        <h2>Usage by user</h2>
+        <p style="color:var(--text-muted);margin-top:0">Per install, attributed automatically with no sign-in required — each VS Code install reports under its own anonymous ID<span id="byUserPeriodLabel"></span>.</p>
+        <div id="byUserBody">Loading…</div>
+    </section>
+
     <section class="stats-section" id="myUsageSection" style="display:none">
         <h2>Your Usage</h2>
         <p style="color:var(--text-muted);margin-top:0">Only visible to you — usage reported while signed in to your account.</p>
@@ -442,6 +448,41 @@ async function loadAgentUsageSummary() {
     }
 }
 
+function shortClientId(id) {
+    if (!id) return '(unknown / older events)';
+    return id.length > 18 ? id.slice(0, 18) + '…' : id;
+}
+
+function renderByUserTable(clients) {
+    if (!clients.length) return 'No usage recorded yet.';
+    const escAttr = (v) => String(v || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const rows = clients.map(c => `
+        <tr>
+            <td title="${escAttr(c.client_id)}"><code>${escAttr(shortClientId(c.client_id))}</code></td>
+            <td>${formatDuration(c.total_seconds)}</td>
+            <td>${c.session_count}</td>
+            <td>${c.agent_count}</td>
+        </tr>`).join('');
+    return `
+        <table class="stats-table">
+            <thead><tr><th>Install (anonymous ID)</th><th>Total time</th><th>Sessions</th><th>Agents used</th></tr></thead>
+            <tbody>${rows}</tbody>
+        </table>`;
+}
+
+async function loadUsageByUser() {
+    const body = document.getElementById('byUserBody');
+    try {
+        const res = await fetch(`${API_BASE}/agent-usage/by-user${buildUsageQuery()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        body.innerHTML = renderByUserTable(data.clients || []);
+    } catch (e) {
+        console.warn('Could not load usage-by-user stats:', e);
+        body.textContent = '⚠️ Could not load usage-by-user stats.';
+    }
+}
+
 const PERIOD_LABELS = { daily: ' today', monthly: ' this month', yearly: ' this year' };
 let _selectedPeriod = '';
 const _dateRange = { start: '', end: '' };
@@ -462,21 +503,23 @@ function buildUsageQuery() {
 }
 
 function updateUsagePeriodLabel() {
-    const label = document.getElementById('usagePeriodLabel');
-    if (!label) return;
+    let text = '';
     if (isDateRangeActive()) {
-        const from = _dateRange.start || '…';
-        const to = _dateRange.end || '…';
-        label.textContent = ` from ${from} to ${to}`;
+        text = ` from ${_dateRange.start || '…'} to ${_dateRange.end || '…'}`;
     } else {
-        label.textContent = PERIOD_LABELS[_selectedPeriod] || '';
+        text = PERIOD_LABELS[_selectedPeriod] || '';
     }
+    const label = document.getElementById('usagePeriodLabel');
+    if (label) label.textContent = text;
+    const byUserLabel = document.getElementById('byUserPeriodLabel');
+    if (byUserLabel) byUserLabel.textContent = text;
 }
 
 function setPeriod(period) {
     _selectedPeriod = period;
     updateUsagePeriodLabel();
     loadAgentUsageSummary();
+    loadUsageByUser();
     loadMyUsage();
 }
 
@@ -492,6 +535,7 @@ function applyDateRange() {
     if (periodSelect) periodSelect.disabled = isDateRangeActive();
     updateUsagePeriodLabel();
     loadAgentUsageSummary();
+    loadUsageByUser();
     loadMyUsage();
 }
 
@@ -504,6 +548,7 @@ function clearDateRange() {
     if (periodSelect) periodSelect.disabled = false;
     updateUsagePeriodLabel();
     loadAgentUsageSummary();
+    loadUsageByUser();
     loadMyUsage();
 }
 
@@ -647,6 +692,7 @@ document.getElementById('btnCopyLinkToken')?.addEventListener('click', () => {
 document.getElementById('btnRefreshMyUsage')?.addEventListener('click', loadMyUsage);
 
 loadAgentUsageSummary();
+loadUsageByUser();
 loadMyUsage();
 </script>
 </body>

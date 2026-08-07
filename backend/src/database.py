@@ -100,6 +100,11 @@ async def create_tables():
                 await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN like_count INTEGER DEFAULT 0"))
             if "comment_count" not in existing_catalog:
                 await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN comment_count INTEGER DEFAULT 0"))
+            usage_columns = await conn.execute(text("PRAGMA table_info(agent_usage_events)"))
+            existing_usage = {row[1] for row in usage_columns.fetchall()}
+            if "client_id" not in existing_usage:
+                await conn.execute(text("ALTER TABLE agent_usage_events ADD COLUMN client_id VARCHAR(128)"))
+            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_usage_client_id ON agent_usage_events(client_id)"))
 
 
 async def get_db():
