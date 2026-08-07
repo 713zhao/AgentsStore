@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     
     # Git Catalog Sync (ai4dev repository)
-    git_catalog_repo_url: str = "https://github.com/tcs-gvd/ai4dev.git"
+    git_catalog_repo_url: str = "https://github-ix.int.automotive-wan.com/uidc1098/ai4dev.git"
     git_catalog_repo_path: str = "./backend/data/ai4dev"
     git_catalog_main_branch: str = "main"
     git_catalog_root: str = ".github"

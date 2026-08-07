@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, func, cast, String
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ...config import settings
 from ...database import get_db
 from ...models import AgentUsageEvent, CatalogItem
 from ...security.jwt_handler import create_access_token, decode_access_token
@@ -169,11 +170,16 @@ async def _aggregate(
 
 
 async def _known_agent_names(db: AsyncSession) -> list[str]:
-    """Every agent currently published in the store's catalog (the same set shown on the
-    Discover > Agents tab) — used so a published agent nobody has used yet still shows up
-    in the usage table as a 0 row instead of just being absent."""
+    """Every agent published on the catalog's `main` branch — i.e. the agents that actually
+    exist in the ai4dev repo main branch. Used both to (a) show a main-branch agent nobody has
+    used yet as a 0 row, and (b) filter the usage table down to only these agents, dropping
+    stale/renamed/test agents that reported usage but no longer live in main."""
     result = await db.execute(
-        select(CatalogItem.name).where(CatalogItem.kind == "agents", CatalogItem.is_active == True)  # noqa: E712
+        select(CatalogItem.name).where(
+            CatalogItem.kind == "agents",
+            CatalogItem.is_active == True,  # noqa: E712
+            func.lower(CatalogItem.branch) == settings.git_catalog_main_branch.lower(),
+        )
     )
     return [row[0] for row in result.all()]
 
@@ -333,8 +339,10 @@ async def get_agent_usage_summary(
     """Public: per-agent totals summed across every user (anonymous + linked accounts alike).
     A `start`/`end` date range (YYYY-MM-DD, inclusive) takes precedence when given; otherwise
     optional `period=daily|monthly|yearly` scopes the totals to today/this month/this year
-    (UTC); with neither it means all-time. Published agents with no usage yet still appear as
-    a 0 row (see `_known_agent_names`)."""
+    (UTC); with neither it means all-time. Only agents that currently exist in the ai4dev repo
+    main branch are tracked here (see `_known_agent_names`): stale/renamed/test agents that
+    reported usage but no longer live in main are dropped, and a main-branch agent with no
+    usage yet still appears as a 0 row."""
     if db is None:
         return {"agents": [], "total_seconds": 0, "total_credits": 0, "total_sessions": 0, "period": period, "start": start, "end": end}
     if start or end:
@@ -345,8 +353,14 @@ async def get_agent_usage_summary(
     else:
         since, until = _period_since(period), None
     agents = await _aggregate(db, user_id=None, since=since, until=until)
+    known = await _known_agent_names(db)
+    known_set = set(known)
+    # Track only agents that exist in the ai4dev main branch: drop usage rows for
+    # stale/renamed/test agents no longer in main, then add a 0 row for any main
+    # agent with no usage in the selected window.
+    agents = [a for a in agents if a.agent_name in known_set]
     seen = {a.agent_name for a in agents}
-    for name in await _known_agent_names(db):
+    for name in known:
         if name not in seen:
             agents.append(AgentUsageTotals(agent_name=name, total_seconds=0, total_credits=0, session_count=0, user_count=0))
             seen.add(name)
