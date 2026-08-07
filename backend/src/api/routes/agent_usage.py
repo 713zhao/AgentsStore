@@ -12,6 +12,7 @@ at the end of each chat session:
   POST /api/agent-usage/link-token  - mint a long-lived token to paste into AAP, so future
                                        usage reports get attributed to the calling account
 """
+import bisect
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -207,6 +208,119 @@ async def _aggregate_by_client(
         )
         for row in result.all()
     ]
+
+
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    """SQLite has no native tz support, so datetimes read back from it come out tz-naive
+    even though every row is written via `utcnow()` (always UTC) - normalize to tz-aware
+    UTC so these values can be safely compared against `datetime.now(timezone.utc)`-based
+    bucket boundaries (Postgres already returns tz-aware values here, so this is a no-op
+    there)."""
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _month_bounds(dt: datetime) -> tuple[datetime, datetime]:
+    """Returns [start-of-month, start-of-next-month) for the UTC month containing `dt`."""
+    start = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    next_start = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+    return start, next_start
+
+
+def _trend_buckets(scale: str, earliest: Optional[datetime]) -> list[tuple[datetime, datetime, str]]:
+    """Builds the ordered list of (bucket_start, bucket_end, label) windows for a usage-trend
+    curve at the given scale (all UTC, half-open [start, end) windows):
+      - "week":  current ISO week (Mon-Sun), one bucket per day, label = short weekday+date.
+      - "month": current calendar month, one bucket per day, label = day-of-month.
+      - "year":  current calendar year, one bucket per month, label = short month name.
+      - "all":   every calendar month from the earliest recorded event through the current
+                 month, label = "YYYY-MM". Empty if there is no `earliest` (no events yet)."""
+    now = datetime.now(timezone.utc)
+    buckets: list[tuple[datetime, datetime, str]] = []
+    if scale == "week":
+        start_of_week = (now - timedelta(days=now.weekday())).replace(hour=0, minute=0, second=0, microsecond=0)
+        for i in range(7):
+            day_start = start_of_week + timedelta(days=i)
+            buckets.append((day_start, day_start + timedelta(days=1), day_start.strftime("%a %m/%d")))
+    elif scale == "month":
+        start_of_month, next_month = _month_bounds(now)
+        days_in_month = (next_month - start_of_month).days
+        for i in range(days_in_month):
+            day_start = start_of_month + timedelta(days=i)
+            buckets.append((day_start, day_start + timedelta(days=1), str(day_start.day)))
+    elif scale == "year":
+        start_of_year = now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)
+        for m in range(1, 13):
+            month_start = start_of_year.replace(month=m)
+            _, month_end = _month_bounds(month_start)
+            buckets.append((month_start, month_end, month_start.strftime("%b")))
+    else:  # "all"
+        if earliest is None:
+            return []
+        cur, _ = _month_bounds(earliest)
+        last_month_start, _ = _month_bounds(now)
+        while cur <= last_month_start:
+            _, cur_end = _month_bounds(cur)
+            buckets.append((cur, cur_end, cur.strftime("%b %Y")))
+            cur = cur_end
+    return buckets
+
+
+class UsageTrendAgentSeries(BaseModel):
+    agent_name: str
+    hours: list[float]
+
+
+class UsageTrendResponse(BaseModel):
+    scale: str
+    labels: list[str]
+    total_hours: list[float]
+    agents: list[UsageTrendAgentSeries]
+
+
+@router.get("/timeseries", response_model=UsageTrendResponse)
+async def get_agent_usage_timeseries(
+    db: AsyncSession = Depends(get_db),
+    scale: str = Query("week", pattern="^(week|month|year|all)$"),
+):
+    """Public: usage-over-time curve data for the statistics page — total hours (all agents
+    combined) plus one series per agent, bucketed at the requested scale (see
+    `_trend_buckets`). Agents are ordered by total hours across the window, descending."""
+    empty = UsageTrendResponse(scale=scale, labels=[], total_hours=[], agents=[])
+    if db is None:
+        return empty
+    earliest: Optional[datetime] = None
+    if scale == "all":
+        earliest = _ensure_utc((await db.execute(select(func.min(AgentUsageEvent.created_at)))).scalar())
+    buckets = _trend_buckets(scale, earliest)
+    if not buckets:
+        return empty
+
+    range_start, range_end = buckets[0][0], buckets[-1][1]
+    result = await db.execute(
+        select(AgentUsageEvent.agent_name, AgentUsageEvent.duration_seconds, AgentUsageEvent.created_at)
+        .where(AgentUsageEvent.created_at >= range_start, AgentUsageEvent.created_at < range_end)
+    )
+    bucket_starts = [b[0] for b in buckets]
+    n = len(buckets)
+    total_seconds = [0.0] * n
+    per_agent_seconds: dict[str, list[float]] = {}
+    for agent_name, duration_seconds, created_at in result.all():
+        created_at = _ensure_utc(created_at)
+        idx = bisect.bisect_right(bucket_starts, created_at) - 1
+        if idx < 0 or idx >= n or created_at >= buckets[idx][1]:
+            continue
+        total_seconds[idx] += duration_seconds or 0
+        per_agent_seconds.setdefault(agent_name, [0.0] * n)[idx] += duration_seconds or 0
+
+    labels = [b[2] for b in buckets]
+    total_hours = [round(s / 3600, 2) for s in total_seconds]
+    agents = [
+        UsageTrendAgentSeries(agent_name=name, hours=[round(s / 3600, 2) for s in seconds])
+        for name, seconds in sorted(per_agent_seconds.items(), key=lambda kv: -sum(kv[1]))
+    ]
+    return UsageTrendResponse(scale=scale, labels=labels, total_hours=total_hours, agents=agents)
 
 
 @router.get("/summary")

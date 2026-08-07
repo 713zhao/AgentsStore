@@ -26,6 +26,7 @@ PUBLIC_ROUTES = {
     "/api/extension-downloads",
     "/api/agent-usage/",
     "/api/agent-usage/summary",
+    "/api/agent-usage/timeseries",
 }
 
 # Routes that start with these prefixes don't require auth
