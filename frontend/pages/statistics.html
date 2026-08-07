@@ -174,6 +174,45 @@
         .btn-export {
             margin-left: auto;
         }
+
+        .usage-pie-wrap {
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+            flex-wrap: wrap;
+            margin: 0.5rem 0 1.5rem;
+            padding: 1.25rem;
+            background: var(--surface, #f8fafc);
+            border: 1px solid var(--border, #e2e8f0);
+            border-radius: 10px;
+        }
+        .usage-pie {
+            flex: 0 0 auto;
+            width: 180px;
+            height: 180px;
+            border-radius: 50%;
+            background: conic-gradient(var(--border, #e2e8f0) 0 100%);
+        }
+        .usage-pie-legend {
+            flex: 1 1 200px;
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+            font-size: 0.85rem;
+        }
+        .usage-pie-legend-item {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .usage-pie-legend-swatch {
+            flex: 0 0 auto;
+            width: 12px;
+            height: 12px;
+            border-radius: 3px;
+        }
+        .usage-pie-legend-name { font-weight: 600; color: var(--text, #1e293b); }
+        .usage-pie-legend-val { margin-left: auto; color: var(--text-muted, #64748b); white-space: nowrap; }
     </style>
 </head>
 <body>
@@ -217,6 +256,10 @@
                 <div class="value" id="totalUsageSessionsValue">—</div>
                 <div class="label">Total sessions</div>
             </div>
+        </div>
+        <div id="usagePieChart" class="usage-pie-wrap" style="display:none">
+            <div class="usage-pie" id="usagePie"></div>
+            <div class="usage-pie-legend" id="usagePieLegend"></div>
         </div>
         <div id="usageBody">Loading…</div>
     </section>
@@ -335,6 +378,53 @@ function wireUsageSortHandlers(bodyId, tableKey) {
     });
 }
 
+const PIE_COLORS = ['#4a90d9', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#14b8a6', '#f97316', '#6366f1', '#84cc16'];
+
+// Pie of time-share per agent (by total_seconds). Agents with no time are omitted;
+// beyond the palette size the remainder is folded into a single "Others" slice.
+function renderUsagePie(agents) {
+    const wrap = document.getElementById('usagePieChart');
+    const pie = document.getElementById('usagePie');
+    const legend = document.getElementById('usagePieLegend');
+    if (!wrap || !pie || !legend) return;
+
+    const used = (agents || []).filter(a => a.total_seconds > 0)
+        .sort((a, b) => b.total_seconds - a.total_seconds);
+    const total = used.reduce((sum, a) => sum + a.total_seconds, 0);
+    if (!total) {
+        wrap.style.display = 'none';
+        return;
+    }
+    wrap.style.display = 'flex';
+
+    let slices = used;
+    if (used.length > PIE_COLORS.length) {
+        const head = used.slice(0, PIE_COLORS.length - 1);
+        const restSeconds = used.slice(PIE_COLORS.length - 1).reduce((s, a) => s + a.total_seconds, 0);
+        slices = [...head, { agent_name: 'Others', total_seconds: restSeconds }];
+    }
+
+    let acc = 0;
+    const stops = [];
+    const legendItems = [];
+    slices.forEach((a, i) => {
+        const color = PIE_COLORS[i % PIE_COLORS.length];
+        const start = (acc / total) * 100;
+        acc += a.total_seconds;
+        const end = (acc / total) * 100;
+        stops.push(`${color} ${start.toFixed(2)}% ${end.toFixed(2)}%`);
+        const pct = ((a.total_seconds / total) * 100).toFixed(1);
+        legendItems.push(`
+            <div class="usage-pie-legend-item">
+                <span class="usage-pie-legend-swatch" style="background:${color}"></span>
+                <span class="usage-pie-legend-name">${a.agent_name}</span>
+                <span class="usage-pie-legend-val">${formatDuration(a.total_seconds)} · ${pct}%</span>
+            </div>`);
+    });
+    pie.style.background = `conic-gradient(${stops.join(', ')})`;
+    legend.innerHTML = legendItems.join('');
+}
+
 async function loadAgentUsageSummary() {
     const body = document.getElementById('usageBody');
     try {
@@ -345,6 +435,7 @@ async function loadAgentUsageSummary() {
         document.getElementById('totalUsageSessionsValue').textContent = data.total_sessions ?? 0;
         body.innerHTML = renderUsageTable('usage', data.agents || []);
         wireUsageSortHandlers('usageBody', 'usage');
+        renderUsagePie(data.agents || []);
     } catch (e) {
         console.warn('Could not load agent usage stats:', e);
         body.textContent = '⚠️ Could not load agent usage stats.';
