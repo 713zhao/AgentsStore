@@ -100,11 +100,21 @@ async def create_tables():
                 await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN like_count INTEGER DEFAULT 0"))
             if "comment_count" not in existing_catalog:
                 await conn.execute(text("ALTER TABLE catalog_items ADD COLUMN comment_count INTEGER DEFAULT 0"))
+            # Privacy: agent_usage_events must never retain personal/identifying data.
+            # Older DBs may still have user_id/client_id columns from before this was
+            # enforced — drop them (and their indexes) so no PII lingers on disk.
             usage_columns = await conn.execute(text("PRAGMA table_info(agent_usage_events)"))
             existing_usage = {row[1] for row in usage_columns.fetchall()}
-            if "client_id" not in existing_usage:
-                await conn.execute(text("ALTER TABLE agent_usage_events ADD COLUMN client_id VARCHAR(128)"))
-            await conn.execute(text("CREATE INDEX IF NOT EXISTS idx_agent_usage_client_id ON agent_usage_events(client_id)"))
+            for pii_column in ("user_id", "client_id"):
+                if pii_column in existing_usage:
+                    await conn.execute(text(f"DROP INDEX IF EXISTS idx_agent_usage_{pii_column}"))
+                    await conn.execute(text(f"DROP INDEX IF EXISTS ix_agent_usage_events_{pii_column}"))
+                    try:
+                        await conn.execute(text(f"ALTER TABLE agent_usage_events DROP COLUMN {pii_column}"))
+                    except Exception as exc:
+                        if settings.debug:
+                            from .logging_config import logger
+                            logger.warning(f"Could not drop legacy PII column agent_usage_events.{pii_column}: {exc}")
 
 
 async def get_db():

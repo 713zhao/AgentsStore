@@ -237,17 +237,18 @@ class PasswordResetToken(Base):
 class AgentUsageEvent(Base):
     """
     One reported usage session for a custom chat agent (e.g. "Router", "GTest"),
-    sent by the AAP VS Code extension. `user_id` is only set when the reporting
-    AAP install has an AgentStore account linked — otherwise the session still
-    counts toward the agent's public aggregate totals, just anonymously.
+    sent by the AAP VS Code extension.
+
+    PRIVACY: this table intentionally stores NO personal/identifying information —
+    no user id, no per-install/client id, no IP address. Only aggregate, anonymous
+    usage facts are persisted. Any such fields present in an incoming report are
+    accepted (for backward compatibility with older AAP installs) but discarded
+    before the row is written — see `record_agent_usage()` in
+    `api/routes/agent_usage.py`.
     """
     __tablename__ = "agent_usage_events"
 
     id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id = Column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
-    # Stable anonymous per-install id (VS Code's env.machineId) so usage can be attributed
-    # to an install without the user signing in / linking an account. Independent of user_id.
-    client_id = Column(String(128), nullable=True, index=True)
     agent_name = Column(String(255), nullable=False, index=True)
     duration_seconds = Column(Integer, nullable=False, default=0)
     credits = Column(Float, nullable=False, default=0)
@@ -255,4 +256,4 @@ class AgentUsageEvent(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
 
     def __repr__(self):
-        return f"<AgentUsageEvent {self.agent_name} user={self.user_id}>"
+        return f"<AgentUsageEvent {self.agent_name}>"
