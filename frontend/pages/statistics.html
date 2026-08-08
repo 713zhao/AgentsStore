@@ -286,6 +286,14 @@
                 <div class="value" id="totalUsageSessionsValue">—</div>
                 <div class="label">Total sessions</div>
             </div>
+            <div class="stats-big-number">
+                <div class="value" id="dailyActiveTodayValue">—</div>
+                <div class="label">Daily active (today)</div>
+            </div>
+            <div class="stats-big-number">
+                <div class="value" id="totalInstallsValue">—</div>
+                <div class="label">Total installs</div>
+            </div>
         </div>
         <div id="usagePieChart" class="usage-pie-wrap" style="display:none">
             <div class="usage-pie" id="usagePie"></div>
@@ -539,6 +547,20 @@ async function loadAgentUsageSummary() {
     }
 }
 
+async function loadDailyActiveStats() {
+    try {
+        const res = await fetch(`${API_BASE}/agent-usage/daily-active?days=1`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const today = (data.daily || []).find((d) => d.day === todayStr);
+        document.getElementById('dailyActiveTodayValue').textContent = today ? today.count : 0;
+        document.getElementById('totalInstallsValue').textContent = data.total_installs ?? 0;
+    } catch (e) {
+        console.warn('Could not load daily-active stats:', e);
+    }
+}
+
 const PERIOD_LABELS = { daily: ' today', monthly: ' this month', yearly: ' this year' };
 let _selectedPeriod = '';
 const _dateRange = { start: '', end: '' };
@@ -665,6 +687,7 @@ document.getElementById('btnExportUsageExcel')?.addEventListener('click', export
 document.querySelector('#trendScaleBtns .trend-scale-btn[data-scale="week"]')?.classList.add('active');
 loadUsageTrend();
 loadAgentUsageSummary();
+loadDailyActiveStats();
 </script>
 </body>
 </html>

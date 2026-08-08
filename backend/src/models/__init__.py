@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, String, Boolean, Integer, Text, DateTime,
-    ForeignKey, UniqueConstraint, Uuid, Float
+    ForeignKey, UniqueConstraint, Uuid, Float, Date
 )
 from sqlalchemy.orm import relationship
 from ..database import Base
@@ -257,3 +257,45 @@ class AgentUsageEvent(Base):
 
     def __repr__(self):
         return f"<AgentUsageEvent {self.agent_name}>"
+
+
+class AgentInstallEvent(Base):
+    """
+    One anonymous "new install" ping from the AAP VS Code extension, sent at most
+    once per install ever (the extension enforces "only once" itself, via a local
+    flag in its own globalState — never a server-issued or persistent client id).
+
+    PRIVACY: stores nothing but a timestamp. There is no field here that could link
+    a row back to a specific install/device/user. COUNT(*) on this table is the
+    "unique installs" metric — see `record_install_ping()` in
+    `api/routes/agent_usage.py`.
+    """
+    __tablename__ = "agent_install_events"
+
+    id = Column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    created_at = Column(DateTime(timezone=True), default=utcnow, index=True)
+
+    def __repr__(self):
+        return f"<AgentInstallEvent {self.created_at}>"
+
+
+class DailyActiveUser(Base):
+    """
+    Anonymous daily-active-usage heartbeat. The AAP extension generates a random id
+    once per calendar day (opt-out via its `aap.telemetry.dailyActiveEnabled`
+    setting, default on) and never reuses that id across days, so the id itself
+    cannot correlate one day's activity with another, let alone with a person.
+
+    PRIVACY: the server additionally HMACs the id with a server-side secret before
+    ever storing it (see `_hash_daily_id()` in `api/routes/agent_usage.py`), so the
+    raw client id is never persisted even transiently. `(day, id_hash)` is the
+    primary key, so re-sending the same id on the same day is a no-op — grouping by
+    `day` and counting rows is the public "daily active" metric.
+    """
+    __tablename__ = "daily_active_users"
+
+    day = Column(Date, primary_key=True)
+    id_hash = Column(String(64), primary_key=True)
+
+    def __repr__(self):
+        return f"<DailyActiveUser day={self.day}>"

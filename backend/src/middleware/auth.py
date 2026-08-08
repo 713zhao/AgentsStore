@@ -27,6 +27,8 @@ PUBLIC_ROUTES = {
     "/api/agent-usage/",
     "/api/agent-usage/summary",
     "/api/agent-usage/timeseries",
+    "/api/agent-usage/install-ping",
+    "/api/agent-usage/daily-active",
 }
 
 # Routes that start with these prefixes don't require auth
